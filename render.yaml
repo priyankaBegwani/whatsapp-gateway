@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: whatsapp-gateway-api
+    runtime: node
+    plan: free
+    autoDeployTrigger: 'off'
+    buildCommand: npm ci --include=dev && npm run build && npm prune --omit=dev
+    startCommand: node dist/server.js
+    healthCheckPath: /ready
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: LOG_LEVEL
+        value: info
+      - key: DATABASE_URL
+        sync: false
+      - key: META_APP_SECRET
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      - key: WEBHOOK_MAX_BODY_SIZE
+        value: 3mb
+      - key: EVENT_PROCESSOR_ENABLED
+        value: 'true'
+      - key: EVENT_MAX_ATTEMPTS
+        value: '5'
+      - key: EVENT_LEASE_SECONDS
+        value: '120'
