@@ -1,11 +1,17 @@
+import { render, cardFallback } from './rich.js'
 import { z } from 'zod'
 import type { SendText } from '../../modules/messages/messaging.js'
 const accepted = z.object({ messages: z.array(z.object({ id: z.string().min(1) })).min(1) })
 const rejection = z.object({
   error: z.object({ code: z.number().int(), is_transient: z.boolean().optional() }),
 })
-export function metaSender(version: string, token: string, post: typeof fetch = fetch): SendText {
-  return async ({ phoneId, target, body }) => {
+export function metaSender(
+  version: string,
+  token: string,
+  post: typeof fetch = fetch,
+  sign: (key: string) => Promise<string | undefined> = async () => undefined,
+): SendText {
+  const send: SendText = async ({ phoneId, target, body, rich }) => {
     if (!/^\d+$/.test(phoneId)) return { status: 'failed', reason: 'invalid_phone_id' }
     try {
       const response = await post(
@@ -19,8 +25,9 @@ export function metaSender(version: string, token: string, post: typeof fetch = 
             messaging_product: 'whatsapp',
             recipient_type: 'individual',
             ...target,
-            type: 'text',
-            text: { preview_url: false, body },
+            ...(rich
+              ? await render(body, rich, sign)
+              : { type: 'text', text: { preview_url: false, body } }),
           }),
         },
       )
@@ -42,9 +49,14 @@ export function metaSender(version: string, token: string, post: typeof fetch = 
         [4, 17, 130429, 131000, 131016, 131056].includes(error?.code ?? 0)
       )
         return { status: 'retry', reason }
+      if ((rich?.carousel || rich?.flow) && [100, 131009, 131051].includes(error?.code ?? 0)) {
+        const rest = rich.carousel ? cardFallback(rich) : { ...rich, flow: undefined }
+        return send({ phoneId, target, body, rich: rest })
+      }
       return { status: 'failed', reason }
     } catch {
       return { status: 'uncertain', reason: 'transport_unknown' }
     }
   }
+  return send
 }

@@ -33,7 +33,7 @@ async function prune() {
       ['message_status_events', expired, env.MESSAGE_RETENTION_DAYS],
       [
         'contacts',
-        `updated_at < now()-make_interval(days=>$1) AND NOT EXISTS (SELECT 1 FROM gateway.outbound_jobs j WHERE j.contact_id=contacts.id ${apply ? '' : "AND (j.created_at>=now()-make_interval(days=>$1) OR j.status IN ('pending','sending','uncertain'))"}) AND NOT EXISTS(SELECT 1 FROM gateway.messages m WHERE m.contact_id=contacts.id ${apply ? '' : 'AND m.created_at >= now()-make_interval(days=>$1)'})`,
+        `updated_at < now()-make_interval(days=>$1) AND NOT EXISTS (SELECT 1 FROM gateway.customer_brand_preferences b WHERE b.contact_id=contacts.id) AND NOT EXISTS (SELECT 1 FROM gateway.outbound_jobs j WHERE j.contact_id=contacts.id ${apply ? '' : "AND (j.created_at>=now()-make_interval(days=>$1) OR j.status IN ('pending','sending','uncertain'))"}) AND NOT EXISTS(SELECT 1 FROM gateway.messages m WHERE m.contact_id=contacts.id ${apply ? '' : 'AND m.created_at >= now()-make_interval(days=>$1)'})`,
         env.MESSAGE_RETENTION_DAYS,
       ],
     ] as const

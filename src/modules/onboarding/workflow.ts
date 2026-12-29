@@ -3,7 +3,7 @@ import type { Workflow } from './config.js'
 
 export type Decision = { next: Progress; key: string; body: string }
 
-function valid(value: string | undefined, company = false) {
+export function valid(value: string | undefined, company = false) {
   const name = value?.trim()
   if (
     !name ||
@@ -36,6 +36,21 @@ export function advance(
   }
   switch (c.registration_status) {
     case 'NEW': {
+      if (config.catalogue?.enabled) {
+        next.registration_status = 'AWAITING_COMPANY_NAME'
+        next.customer_name = valid(c.whatsapp_profile_name ?? undefined, true)
+        return {
+          next,
+          key: 'welcome',
+          body: [
+            next.customer_name
+              ? 'Welcome, ' + next.customer_name + '!'
+              : 'Welcome to ' + config.businessName + '!',
+            'Plan a catalogue for your garments right here in WhatsApp.',
+            config.askCompany,
+          ].join('\n\n'),
+        }
+      }
       next.registration_status = 'AWAITING_NAME'
       next.offered_name = valid(c.whatsapp_profile_name ?? undefined)
       const welcome = config.welcomeMessage.replace('{business}', () => config.businessName)
@@ -50,7 +65,7 @@ export function advance(
       if (!name) return { next, key: repeat, body: nameQuestion(config, c.offered_name) }
       next.customer_name = name
       next.offered_name = null
-      if (config.requireCompany) {
+      if (config.requireCompany && !next.company_name) {
         next.registration_status = 'AWAITING_COMPANY_NAME'
         return { next, key: 'company', body: config.askCompany }
       }
@@ -60,6 +75,13 @@ export function advance(
       const company = valid(input, true)
       if (!company) return { next, key: repeat, body: config.askCompany }
       next.company_name = company
+      if (!next.customer_name) {
+        next.customer_name = valid(c.whatsapp_profile_name ?? undefined, true)
+        if (!next.customer_name) {
+          next.registration_status = 'AWAITING_NAME'
+          return { next, key: 'name', body: config.askName }
+        }
+      }
       break
     }
   }

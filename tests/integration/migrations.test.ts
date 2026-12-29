@@ -26,6 +26,8 @@ test.skipIf(!process.env.TEST_ADMIN_URL)(
       expect(results.flat()).toEqual([
         { version: '0001_gateway.sql', baseline: true },
         { version: '0002_onboarding.sql', baseline: false },
+        { version: '0003_catalogue.sql', baseline: false },
+        { version: '0004_library.sql', baseline: false },
       ])
       expect((await db.query('SELECT * FROM gateway.contacts')).rows[0]).toMatchObject({
         id: original.id,

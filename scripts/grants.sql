@@ -10,3 +10,7 @@ GRANT INSERT ON gateway.messages,gateway.message_status_events TO gateway_app;
 GRANT SELECT (id) ON gateway.messages TO gateway_app;
 GRANT SELECT, INSERT, UPDATE (status,attempts,available_at,claim_id,provider_message_id,last_error,sent_at)
   ON gateway.outbound_jobs TO gateway_app;
+GRANT SELECT ON gateway.catalogue_options,gateway.visual_assets,gateway.photoshoot_styles,gateway.virtual_models,gateway.catalogue_backgrounds,gateway.catalogue_poses,gateway.photography_packages TO gateway_app;
+GRANT SELECT,INSERT,UPDATE ON gateway.customer_brand_preferences,gateway.catalogue_drafts,gateway.catalogue_request_items,gateway.media_jobs TO gateway_app;
+GRANT INSERT ON gateway.catalogue_events TO gateway_app;
+GRANT INSERT,SELECT ON gateway.catalogue_requests TO gateway_app;

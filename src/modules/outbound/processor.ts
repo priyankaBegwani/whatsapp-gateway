@@ -12,7 +12,12 @@ export async function sendOne(db: Database, max: number, send: SendText, logger:
   }
   let result: Delivery
   try {
-    result = await send({ phoneId: job.phone_number_id, target: job.target, body: job.body })
+    result = await send({
+      phoneId: job.phone_number_id,
+      target: job.target,
+      body: job.body,
+      ...(job.rich ? { rich: job.rich } : {}),
+    })
   } catch {
     result = { status: 'uncertain', reason: 'transport_unknown' }
   }

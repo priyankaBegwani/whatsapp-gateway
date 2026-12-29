@@ -39,6 +39,8 @@ The --check command rehearses pending SQL including locks and backfills, then ro
 
 ## Render web service
 
+For Supabase session pooler hosts ending in .pooler.supabase.com, the gateway uses the bundled [Supabase public root certificate](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt). Keep certs/ alongside dist/ and leave GATEWAY_DB_CA_FILE unset on Render unless overriding with another verified CA file. A configured override must exist on the service. Never copy a local Ubuntu path into Render.
+
 1. After the migration, put the approved repository on your private Git host. In Render choose **New → Blueprint**, connect the repository, and select render.yaml at its root. Review the plan and service before applying.
 2. Enter DATABASE_URL for the restricted role, META_APP_SECRET from Meta App Settings and a random WHATSAPP_VERIFY_TOKEN, for example one generated with `openssl rand -hex 32`. Do not use the App Secret as the verify token. If needed, mount the CA as a Render secret file and set NODE_EXTRA_CA_CERTS to its absolute path.
 3. The [blueprint](https://render.com/docs/blueprint-spec) uses the pinned Node version, builds with `npm ci --include=dev && npm run build && npm prune --omit=dev`, starts `node dist/server.js`, listens on 0.0.0.0 and Render's PORT, and checks /ready. Leave the poller enabled for a single web service. No filesystem state survives or is required. Automatic deploys are off. For each release run the approved migrations first, then manually deploy that commit.

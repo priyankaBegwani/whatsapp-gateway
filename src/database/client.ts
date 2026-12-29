@@ -5,15 +5,18 @@ import type { Logger } from 'pino'
 export function connect(uri: string, logger: Logger) {
   const url = new URL(uri)
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+  const caFile =
+    process.env.GATEWAY_DB_CA_FILE ||
+    (url.hostname.endsWith('.pooler.supabase.com')
+      ? new URL('../../certs/supabase-prod-ca-2021.crt', import.meta.url)
+      : undefined)
   const pool = new Pool({
     connectionString: uri,
     ssl: local
       ? false
       : {
           rejectUnauthorized: true,
-          ...(process.env.GATEWAY_DB_CA_FILE
-            ? { ca: readFileSync(process.env.GATEWAY_DB_CA_FILE) }
-            : {}),
+          ...(caFile ? { ca: readFileSync(caFile) } : {}),
         },
     max: 8,
     connectionTimeoutMillis: 3000,
@@ -59,6 +62,9 @@ export async function ready(pool: Pool, worker: boolean) {
  has_column_privilege('gateway.whatsapp_accounts','phone_number_id','SELECT') AND
  has_table_privilege('gateway.contacts','INSERT') AND
  has_column_privilege('gateway.contacts','registration_status','UPDATE') AND
+ has_table_privilege('gateway.catalogue_drafts','UPDATE') AND
+ has_table_privilege('gateway.catalogue_requests','INSERT') AND
+ has_table_privilege('gateway.media_jobs','UPDATE') AND
  has_table_privilege('gateway.outbound_jobs','INSERT') AND
  has_table_privilege('gateway.outbound_jobs','SELECT') AND
  has_column_privilege('gateway.outbound_jobs','status','UPDATE') AND

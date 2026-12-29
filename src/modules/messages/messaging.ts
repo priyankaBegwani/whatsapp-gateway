@@ -5,7 +5,12 @@ import type { Incoming } from '../../providers/meta-whatsapp/payload.js'
 import { phoneNumber } from '../contacts/profile.js'
 
 export type Recipient = { recipient: string } | { to: string }
-export type TextMessage = { phoneId: string; target: Recipient; body: string }
+export type TextMessage = {
+  rich?: import('../../providers/meta-whatsapp/rich.js').Rich | undefined
+  phoneId: string
+  target: Recipient
+  body: string
+}
 export type Delivery =
   { status: 'sent'; providerId: string } | { status: 'retry' | 'uncertain' | 'failed'; reason: string }
 export type SendText = (message: TextMessage) => Promise<Delivery>

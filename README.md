@@ -93,3 +93,9 @@ npm run build
 The PostgreSQL suite requires **both** TEST_ADMIN_URL and TEST_RUNTIME_URL, set outside .env, pointing to the same disposable 127.0.0.1 PostgreSQL server. The administrator needs CREATEDB and the ability to grant privileges to gateway_app. The runtime role must be named gateway_app. The suite creates a random database, applies the committed migrations and grants, then drops only that test database. Without TEST_ADMIN_URL the database suite skips. Use `scripts/check-local.sh` to require it. CI provisions these roles on a temporary PostgreSQL service.
 
 Production starts with `npm start` after a build using injected environment variables. For a dedicated poller use `npm run worker` and set EVENT_PROCESSOR_ENABLED=false on the web service. Supply workflow settings and sending credentials on the worker. The HTTP-only process can leave OUTBOUND_ENABLED=false. Do not start ingestion alone without arranging a worker. Compiled processes do not implicitly read .env.
+
+## Phase 2.1 catalogue planning
+
+An opt-in tenant module adds rich replies, private uploads, saved styles and separate prerecorded examples. Apply 0003 and 0004 plus the updated grants in a disposable environment first. Native carousels, Flows, gallery, demos and the entire new journey ship disabled. Real generation and payments are unavailable.
+
+Read [configuration](docs/menu-configuration.md), [conversations](docs/customer-conversation-flows.md), [assets](docs/visual-asset-library.md), [demo steps](docs/client-demo-guide.md), [phone tests](docs/whatsapp-carousel-testing.md) and [the future contract](docs/phase-3-integration-contract.md).

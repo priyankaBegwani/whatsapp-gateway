@@ -11,15 +11,16 @@ export async function enqueue(
   triggerTime: Date,
   key: string,
   body: string,
+  rich?: import('../../providers/meta-whatsapp/rich.js').Rich,
 ) {
   const result = await tx.query<{ id: string }>(
     `
- INSERT INTO gateway.outbound_jobs(tenant_id,whatsapp_account_id,contact_id,target,logical_key,body,expires_at)
- SELECT $1,$2,$3,$4,$5,$6,deadline
+ INSERT INTO gateway.outbound_jobs(tenant_id,whatsapp_account_id,contact_id,target,logical_key,body,expires_at,rich)
+ SELECT $1,$2,$3,$4,$5,$6,deadline,$8
  FROM (SELECT least($7::timestamptz,now())+interval '24 hours' AS deadline) AS service_window
  WHERE deadline>clock_timestamp()+interval '30 seconds'
  ON CONFLICT (contact_id,logical_key) DO NOTHING RETURNING id`,
-    [a.tenantId, a.accountId, id, target, key, body, triggerTime],
+    [a.tenantId, a.accountId, id, target, key, body, triggerTime, rich],
   )
   return result.rows[0]?.id
 }
@@ -43,6 +44,7 @@ type Job = {
   phone_number_id: string
   target: Recipient
   body: string
+  rich: import('../../providers/meta-whatsapp/rich.js').Rich | null
   status: 'sending' | 'expired' | 'uncertain' | 'failed'
   expires_at: Date
 }

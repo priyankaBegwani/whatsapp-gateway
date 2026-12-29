@@ -2,6 +2,29 @@ import { z } from 'zod'
 import type { WorkerConfig } from '../../config/env.js'
 const text = z.string().trim().min(1).max(800)
 export const workflowSchema = z.strictObject({
+  catalogue: z
+    .strictObject({
+      enabled: z.boolean().default(false),
+      demo: z.boolean().default(false),
+      gallery: z.boolean().default(false),
+      carousel: z.boolean().default(false),
+      flowId: z.string().regex(/^\d+$/).optional(),
+      quick: z.boolean().default(true),
+      preset: z.boolean().default(true),
+      custom: z.boolean().default(true),
+      history: z.boolean().default(true),
+      hindi: z.boolean().default(true),
+      support: z
+        .string()
+        .regex(/^\+?[1-9]\d{6,14}$/)
+        .optional(),
+      pricing: text.optional(),
+      generation: z.literal(false).default(false),
+      payments: z.literal(false).default(false),
+      version: z.number().int().positive().default(1),
+      labels: z.record(z.string(), z.tuple([text.max(20), text.max(20)])).default({}),
+    })
+    .optional(),
   businessName: text.max(120),
   welcomeMessage: text,
   enabled: z.boolean(),

@@ -1,3 +1,5 @@
+import { storage, retrieve } from './providers/storage.js'
+import { transfer } from './database/repositories/media.js'
 import { pino } from 'pino'
 import { createApp } from './app.js'
 import { connect, ready } from './database/client.js'
@@ -33,10 +35,17 @@ export async function start(config: HttpConfig | WorkerConfig) {
   })
   const pool = connect(config.DATABASE_URL, logger)
   const enabled = !('PORT' in config) || config.EVENT_PROCESSOR_ENABLED
+  const store = enabled && config.OUTBOUND_ENABLED ? storage() : undefined
   const stop = new AbortController()
   const check = async () => {
     if (stop.signal.aborted) throw Error('draining')
     await ready(pool, enabled)
+    if (enabled && config.OUTBOUND_ENABLED && !store) {
+      const result = await pool.query(
+        'SELECT 1 FROM gateway.tenants WHERE status=\'active\' AND onboarding_config @> \'{"catalogue":{"enabled":true}}\' LIMIT 1',
+      )
+      if (result.rowCount) throw Error('Missing R2 configuration')
+    }
   }
   const server =
     'PORT' in config
@@ -57,7 +66,7 @@ export async function start(config: HttpConfig | WorkerConfig) {
       await once(server, 'listening')
     }
   } catch {
-    logger.fatal('startup failed: check database access, migrations and port')
+    logger.fatal('startup failed: check database access, migrations, catalogue storage and port')
     await pool.end()
     process.exitCode = 1
     return
@@ -66,7 +75,18 @@ export async function start(config: HttpConfig | WorkerConfig) {
   if (enabled) {
     loops.push(poll(() => processOne(pool, config, logger), logger, stop.signal, 'inbox'))
     if (config.OUTBOUND_ENABLED && config.WHATSAPP_ACCESS_TOKEN) {
-      const sender = metaSender(config.WHATSAPP_GRAPH_API_VERSION, config.WHATSAPP_ACCESS_TOKEN)
+      const token = config.WHATSAPP_ACCESS_TOKEN,
+        version = config.WHATSAPP_GRAPH_API_VERSION
+      if (store)
+        loops.push(
+          poll(
+            () => transfer(pool, (id, phone) => retrieve(version, token, id, phone), store.put),
+            logger,
+            stop.signal,
+            'media',
+          ),
+        )
+      const sender = metaSender(version, token, fetch, store?.sign)
       loops.push(
         poll(
           () => sendOne(pool, config.OUTBOUND_MAX_ATTEMPTS, sender, logger),

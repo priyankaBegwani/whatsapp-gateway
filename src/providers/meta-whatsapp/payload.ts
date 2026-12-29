@@ -31,7 +31,12 @@ const message = z.looseObject({
   location: object.optional(),
   contacts: z.array(object).optional(),
   interactive: z
-    .looseObject({ type: id, button_reply: reply.optional(), list_reply: reply.optional() })
+    .looseObject({
+      type: id,
+      nfm_reply: z.object({ response_json: z.string().max(4096) }).optional(),
+      button_reply: reply.optional(),
+      list_reply: reply.optional(),
+    })
     .optional(),
 })
 const status = z.looseObject({
@@ -96,19 +101,21 @@ export function normalize(
       : interactive?.type === 'list_reply'
         ? interactive.list_reply
         : undefined
-  const kind = attachment
-    ? type === 'audio' && attachment.voice
-      ? 'voice'
-      : type
-    : type === 'text' && m.text
-      ? 'text'
-      : type === 'contacts' && m.contacts
-        ? 'contacts'
-        : type === 'location' && m.location
-          ? 'location'
-          : action && interactive
-            ? interactive.type
-            : 'unknown'
+  const kind = interactive?.nfm_reply
+    ? 'flow'
+    : attachment
+      ? type === 'audio' && attachment.voice
+        ? 'voice'
+        : type
+      : type === 'text' && m.text
+        ? 'text'
+        : type === 'contacts' && m.contacts
+          ? 'contacts'
+          : type === 'location' && m.location
+            ? 'location'
+            : action && interactive
+              ? interactive.type
+              : 'unknown'
   return {
     wabaId,
     phoneNumberId,
@@ -132,6 +139,7 @@ export function normalize(
         }
       : undefined,
     reply: action,
+    flow: interactive?.nfm_reply?.response_json,
     context: m.context,
     location: m.location,
     contacts: m.contacts,

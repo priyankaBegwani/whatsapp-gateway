@@ -1,0 +1,7 @@
+# Catalogue request v1
+
+At confirmation the same transaction records gateway.catalogue_requests and, for real submissions only, a gateway.catalogue_events row with event_type `catalogue.requested`. Its tenant_id, contact_id and draft_id identify one snapshot. Use the tenant and draft together for downstream idempotency. No dispatch or generation worker is connected.
+
+The TypeScript Snapshot type lives in src/database/repositories/catalogue.ts. Version 1 contains tenantId, customerId, requestId (draft UUID), mode, demo, selection, items, definitions and summary. Items hold upload IDs, private object keys, digests, original filenames when supplied and group_no. Positive groups represent customer-declared designs. Zero is reserved for logos. Optional details use group numbers as keys. A reused logo ID must resolve against an earlier stored item owned by the same tenant and customer. Definitions include version, config and asset mappings at confirmation. Treat summary as display text. Real submissions can contain planning choices with missing references.
+
+A future consumer must check version, scope, demo=false, complete approved assets, category, consent, commercial platform terms, budgets, exact output and grouping before accepting work. Resolve private bytes inside authorized infrastructure. Never pass gateway credentials or temporary URLs as the contract. Plan acknowledgment, retry, idempotency and reconciliation separately. No generation or payment is authorized by a v1 event.

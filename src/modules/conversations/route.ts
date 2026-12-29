@@ -1,3 +1,4 @@
+import { journey } from '../catalogue/journey.js'
 import type { Tx } from '../../database/client.js'
 import type { Account } from '../../database/repositories/accounts.js'
 import { saveProgress } from '../../database/repositories/contacts.js'
@@ -20,16 +21,19 @@ export async function route(
   config: Workflow,
   received: Date,
 ) {
-  if (c.registration_status === 'COMPLETED') return registeredCustomer(c, m)
   if (
     !config.enabled ||
-    m.kind === 'unknown' ||
+    (m.kind === 'unknown' && !config.catalogue?.enabled) ||
     m.timestamp < c.last_seen_at ||
     m.timestamp.getTime() > received.getTime() + 60000
   )
     return
   const target = address(m)
   if (!target) return
+  if (c.registration_status === 'COMPLETED')
+    return config.catalogue?.enabled
+      ? journey(tx, account, c, m, target, config.catalogue)
+      : registeredCustomer(c, m)
   let input = m.text
   if (c.prompt_id) {
     const previous = await getPrompt(tx, c.id, c.prompt_id)
@@ -47,6 +51,10 @@ export async function route(
   }
   const decision = advance(c, config, input, m.messageId)
   if (!decision) return
+  if (config.catalogue?.enabled && decision.next.registration_status === 'COMPLETED') {
+    await saveProgress(tx, c.id, decision.next, null)
+    return journey(tx, account, { ...c, ...decision.next }, m, target, config.catalogue, true)
+  }
   const jobId = await queueText(tx, account, c.id, target, m.timestamp, decision.key, decision.body)
   if (jobId)
     await saveProgress(
