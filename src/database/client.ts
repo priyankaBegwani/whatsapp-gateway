@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import type { PoolClient } from 'pg'
 import { Pool } from 'pg'
 import type { Logger } from 'pino'
@@ -6,7 +7,14 @@ export function connect(uri: string, logger: Logger) {
   const local = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
   const pool = new Pool({
     connectionString: uri,
-    ssl: local ? false : { rejectUnauthorized: true },
+    ssl: local
+      ? false
+      : {
+          rejectUnauthorized: true,
+          ...(process.env.GATEWAY_DB_CA_FILE
+            ? { ca: readFileSync(process.env.GATEWAY_DB_CA_FILE) }
+            : {}),
+        },
     max: 8,
     connectionTimeoutMillis: 3000,
     idleTimeoutMillis: 30000,
