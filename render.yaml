@@ -26,3 +26,17 @@ services:
         value: '5'
       - key: EVENT_LEASE_SECONDS
         value: '120'
+      - key: OUTBOUND_ENABLED
+        value: 'false'
+      - key: WHATSAPP_GRAPH_API_VERSION
+        value: v26.0
+      - key: OUTBOUND_MAX_ATTEMPTS
+        value: '5'
+      - key: REGISTRATION_ENABLED
+        value: 'true'
+      - key: DEFAULT_LANGUAGE
+        value: en
+      - key: BUSINESS_DISPLAY_NAME
+        value: Our team
+      - key: WELCOME_MESSAGE
+        value: 'Welcome to {business}!'

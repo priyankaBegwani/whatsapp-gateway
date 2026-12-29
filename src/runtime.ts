@@ -3,7 +3,9 @@ import { createApp } from './app.js'
 import { connect, ready } from './database/client.js'
 import type { HttpConfig, WorkerConfig } from './config/env.js'
 import { persist } from './modules/webhooks/ingest.js'
-import { poll } from './workers/processor.js'
+import { metaSender } from './providers/meta-whatsapp/send.js'
+import { sendOne } from './modules/outbound/processor.js'
+import { poll, processOne } from './workers/processor.js'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 
@@ -23,12 +25,13 @@ export async function start(config: HttpConfig | WorkerConfig) {
         'DATABASE_URL',
         'META_APP_SECRET',
         'WHATSAPP_VERIFY_TOKEN',
+        'WHATSAPP_ACCESS_TOKEN',
         'err',
       ],
       remove: true,
     },
   })
-  const { db, pool } = connect(config.DATABASE_URL, logger)
+  const pool = connect(config.DATABASE_URL, logger)
   const enabled = !('PORT' in config) || config.EVENT_PROCESSOR_ENABLED
   const stop = new AbortController()
   const check = async () => {
@@ -43,7 +46,7 @@ export async function start(config: HttpConfig | WorkerConfig) {
             logger,
             config,
             ready: check,
-            ingest: (bytes, payload) => persist(db, bytes, payload),
+            ingest: (bytes, payload) => persist(pool, bytes, payload),
           }),
         )
       : null
@@ -59,7 +62,22 @@ export async function start(config: HttpConfig | WorkerConfig) {
     process.exitCode = 1
     return
   }
-  const loop = enabled ? poll(db, config, logger, stop.signal) : Promise.resolve()
+  const loops: Promise<void>[] = []
+  if (enabled) {
+    loops.push(poll(() => processOne(pool, config, logger), logger, stop.signal, 'inbox'))
+    if (config.OUTBOUND_ENABLED && config.WHATSAPP_ACCESS_TOKEN) {
+      const sender = metaSender(config.WHATSAPP_GRAPH_API_VERSION, config.WHATSAPP_ACCESS_TOKEN)
+      loops.push(
+        poll(
+          () => sendOne(pool, config.OUTBOUND_MAX_ATTEMPTS, sender, logger),
+          logger,
+          stop.signal,
+          'outbound',
+        ),
+      )
+    }
+  }
+  const loop = Promise.all(loops)
   logger.info({ http: Boolean(server), processor: enabled }, 'gateway ready')
   async function shutdown() {
     if (stop.signal.aborted) return

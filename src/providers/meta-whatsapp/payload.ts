@@ -112,7 +112,8 @@ export function normalize(
   return {
     wabaId,
     phoneNumberId,
-    sender,
+    sender: m.from_user_id ?? profile?.user_id ?? sender,
+    phoneNumber: m.from,
     whatsappId: m.from ?? profile?.wa_id,
     userId: m.from_user_id ?? profile?.user_id,
     displayName: profile?.profile?.name,
@@ -136,3 +137,5 @@ export function normalize(
     contacts: m.contacts,
   }
 }
+export type Incoming = NonNullable<ReturnType<typeof normalize>>
+export type Status = z.output<typeof status>

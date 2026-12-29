@@ -1,7 +1,12 @@
--- Run as the migration owner after creating a dedicated non-owner login gateway_app.
+-- Reapply as owner after migrations. gateway_app must be a dedicated non-owner.
 GRANT USAGE ON SCHEMA gateway TO gateway_app;
-GRANT SELECT (id,status) ON gateway.tenants TO gateway_app;
+GRANT SELECT (id,status,onboarding_config) ON gateway.tenants TO gateway_app;
 GRANT SELECT (id,tenant_id,status,waba_id,phone_number_id) ON gateway.whatsapp_accounts TO gateway_app;
 GRANT SELECT, INSERT, UPDATE ON gateway.webhook_events TO gateway_app;
-GRANT SELECT, INSERT, UPDATE (display_name,name_observed_at,updated_at) ON gateway.contacts TO gateway_app;
+GRANT SELECT, INSERT, UPDATE (whatsapp_profile_name,name_observed_at,updated_at,phone_number,
+  first_seen_at,last_seen_at,registration_status,offered_name,prompt_id,customer_name,company_name,
+  onboarding_completed_at,welcome_sent_at) ON gateway.contacts TO gateway_app;
 GRANT INSERT ON gateway.messages,gateway.message_status_events TO gateway_app;
+GRANT SELECT (id) ON gateway.messages TO gateway_app;
+GRANT SELECT, INSERT, UPDATE (status,attempts,available_at,claim_id,provider_message_id,last_error,sent_at)
+  ON gateway.outbound_jobs TO gateway_app;

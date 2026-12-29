@@ -11,7 +11,7 @@ const env = load(
   }),
 )
 const logger = pino()
-const { pool } = connect(env.MIGRATION_DATABASE_URL, logger)
+const pool = connect(env.MIGRATION_DATABASE_URL, logger)
 const apply = process.argv.includes('--apply')
 async function prune() {
   const client = await pool.connect()
@@ -24,11 +24,16 @@ async function prune() {
         "processing_status IN ('processed','failed','review') AND received_at < now()-make_interval(days=>$1)",
         env.PAYLOAD_RETENTION_DAYS,
       ],
+      [
+        'outbound_jobs',
+        expired + " AND status IN ('sent','failed','expired')",
+        env.MESSAGE_RETENTION_DAYS,
+      ],
       ['messages', expired, env.MESSAGE_RETENTION_DAYS],
       ['message_status_events', expired, env.MESSAGE_RETENTION_DAYS],
       [
         'contacts',
-        `updated_at < now()-make_interval(days=>$1) AND NOT EXISTS(SELECT 1 FROM gateway.messages m WHERE m.contact_id=contacts.id ${apply ? '' : 'AND m.created_at >= now()-make_interval(days=>$1)'})`,
+        `updated_at < now()-make_interval(days=>$1) AND NOT EXISTS (SELECT 1 FROM gateway.outbound_jobs j WHERE j.contact_id=contacts.id ${apply ? '' : "AND (j.created_at>=now()-make_interval(days=>$1) OR j.status IN ('pending','sending','uncertain'))"}) AND NOT EXISTS(SELECT 1 FROM gateway.messages m WHERE m.contact_id=contacts.id ${apply ? '' : 'AND m.created_at >= now()-make_interval(days=>$1)'})`,
         env.MESSAGE_RETENTION_DAYS,
       ],
     ] as const

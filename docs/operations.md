@@ -6,7 +6,7 @@ Run only behind HTTPS. Apply edge rate limits and request size controls that acc
 
 Use one Meta app per deployment, a separate random verify token and an independently rotated gateway_app password. Store only runtime secrets on the web service. Coordinate App Secret changes with Meta, change the Render secret and redeploy promptly. Reverify the callback when changing the verify token. The [signature protocol](https://developers.facebook.com/docs/graph-api/webhooks/getting-started) does not enforce freshness. Dedupe is bounded by retention. Do not use the synthetic signer with production credentials.
 
-The dedicated SQL schema and grants keep tables outside public API access. Composite foreign keys protect account alignment. Row security is enabled on contacts, messages and status history. The runtime has no message SELECT grant. Its tenant setting is transaction-local. The service is a trusted multi-tenant processor with access to raw inbox data and the ability to set this scope. These policies are defense in depth against application mistakes. Never hand its credentials to tenants. The owner bypasses these policies for maintenance. Limit project membership, protect backups and restrict network access to known services where feasible.
+The dedicated SQL schema and grants keep tables outside public API access. Composite foreign keys protect account alignment. Row security is enabled on contacts, messages and status history. The runtime can read only the id column of messages for insertion results. Both queues are cross-tenant infrastructure, restricted to trusted workers and operators. Its tenant setting is transaction-local. The service is a trusted multi-tenant processor with access to raw inbox data and the ability to set this scope. These policies are defense in depth against application mistakes. Never hand its credentials to tenants. The owner bypasses these policies for maintenance. Limit project membership, protect backups and restrict network access to known services where feasible.
 
 ## Inspection and recovery
 
@@ -39,8 +39,24 @@ WHERE id=:'event_id'::uuid AND processing_status IN ('failed','review')
 RETURNING id;
 ```
 
+## Outbound review
+
+Use aggregate queries before inspecting individual jobs. Targets, prompt text and company names are private. Do not put them in logs or support tickets.
+
+```sql
+SELECT status,count(*),min(created_at) FROM gateway.outbound_jobs GROUP BY status;
+SELECT registration_status,count(*) FROM gateway.contacts GROUP BY registration_status;
+SELECT id,status,attempts,last_error,available_at,expires_at
+FROM gateway.outbound_jobs WHERE status IN ('failed','uncertain','expired')
+ORDER BY created_at LIMIT 50;
+```
+
+- Pending jobs require an active worker, OUTBOUND_ENABLED=true and a token. Check permissions, token expiry, account activation and Graph version. A closed window requires a fresh customer message or an approved template outside this service.
+- Uncertain jobs block progress for that prompt. Review provider evidence and delivery events. Never bulk requeue or assume failure. If confirmed accepted, reconcile the verified provider ID, sent time and welcome timestamp where appropriate in a supervised transaction. If confirmed unsent, mark failed after review so a new inbound message can resume the question. Keep inconclusive cases on hold.
+- A failed confirmation does not undo registration. Monitor permanent failures and escalate to an authorized operator. Suspend dispatch before credential rotation or changes to an account mapping.
+
 ## Retention and deletion
 
 The raw envelope, original provider records and normalized JSON can all contain identifying content. Set organization-approved retention periods before ingesting live messages. Use the migration owner from a secure maintenance environment with dev dependencies installed. Review pending cases and legal holds first. Run `npm run prune` for counts in a read-only transaction. Review counts and destination before `npm run prune -- --apply`. Schedule that command separately according to the approved policy. No automatic purge is active by default.
 
-This deletes processed, review and failed envelopes by receipt age, messages and statuses including embedded payloads by insertion age, then old unreferenced contacts. It never deletes pending or processing work. Review old unprocessed records separately. The operation is one transaction intended for Phase 1 volumes. Reevaluate batching before large purges. For individual erasure, verify identity and scope, pause affected processing, locate references across all relevant accounts including business-scoped IDs, and review mixed-tenant envelopes before supervised redaction or deletion. Remove dependent records before contacts. Coordinate backup expiry, legal holds, access logs and any restores with the database operator. Deleting a dedupe record allows a sufficiently late redelivery to be ingested again.
+This deletes processed, review and failed envelopes by receipt age, messages, statuses and sent, failed or expired outbound jobs by insertion age, then old unreferenced contacts. It never deletes pending, processing, sending or uncertain work. Review old unprocessed records separately. The operation is one transaction intended for Phase 1 volumes. Reevaluate batching before large purges. For individual erasure, verify identity and scope, pause affected processing, locate references across all relevant accounts including business-scoped IDs, and review mixed-tenant envelopes before supervised redaction or deletion. Remove dependent records before contacts. Coordinate backup expiry, legal holds, access logs and any restores with the database operator. Deleting a dedupe record allows a sufficiently late redelivery to be ingested again.

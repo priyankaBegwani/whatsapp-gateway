@@ -1,4 +1,4 @@
-import { drizzle } from 'drizzle-orm/node-postgres'
+import type { PoolClient } from 'pg'
 import { Pool } from 'pg'
 import type { Logger } from 'pino'
 export function connect(uri: string, logger: Logger) {
@@ -15,10 +15,29 @@ export function connect(uri: string, logger: Logger) {
     keepAlive: true,
   })
   pool.on('error', () => logger.error('idle database connection failed'))
-  return { pool, db: drizzle(pool) }
+  return pool
 }
-export type Database = ReturnType<typeof connect>['db']
-export type Tx = Parameters<Parameters<Database['transaction']>[0]>[0]
+export type Database = Pool
+export type Tx = PoolClient
+export async function transaction<T>(db: Database, work: (tx: Tx) => Promise<T>): Promise<T> {
+  const tx = await db.connect()
+  let destroy = false
+  try {
+    await tx.query('BEGIN')
+    const result = await work(tx)
+    await tx.query('COMMIT')
+    return result
+  } catch (error) {
+    try {
+      await tx.query('ROLLBACK')
+    } catch {
+      destroy = true
+    }
+    throw error
+  } finally {
+    tx.release(destroy)
+  }
+}
 export async function ready(pool: Pool, worker: boolean) {
   const result = await pool.query<{ ok: boolean }>(
     `SELECT
@@ -31,7 +50,12 @@ export async function ready(pool: Pool, worker: boolean) {
  has_column_privilege('gateway.tenants','status','SELECT') AND
  has_column_privilege('gateway.whatsapp_accounts','phone_number_id','SELECT') AND
  has_table_privilege('gateway.contacts','INSERT') AND
- has_column_privilege('gateway.contacts','display_name','UPDATE') AND
+ has_column_privilege('gateway.contacts','registration_status','UPDATE') AND
+ has_table_privilege('gateway.outbound_jobs','INSERT') AND
+ has_table_privilege('gateway.outbound_jobs','SELECT') AND
+ has_column_privilege('gateway.outbound_jobs','status','UPDATE') AND
+ has_column_privilege('gateway.tenants','onboarding_config','SELECT') AND
+ has_column_privilege('gateway.messages','id','SELECT') AND
  has_table_privilege('gateway.messages','INSERT') AND
  has_table_privilege('gateway.message_status_events','INSERT')
  )) AS ok`,

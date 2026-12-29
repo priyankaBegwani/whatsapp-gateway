@@ -1,11 +1,12 @@
 import { test, expect, vi } from 'vitest'
-import { pino } from 'pino'
+import { temporaryDatabase, logger } from './postgres.js'
 import request from 'supertest'
-import { randomUUID } from 'node:crypto'
+
 import { readFile } from 'node:fs/promises'
-import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import { connect, ready } from '../../src/database/client.js'
-import { accounts, tenants, events } from '../../src/database/schema/index.js'
+import { migrate } from '../../src/database/migrate.js'
+import { ready } from '../../src/database/client.js'
+import { register } from '../../src/database/repositories/accounts.js'
+import { transaction } from '../../src/database/client.js'
 import { createApp } from '../../src/app.js'
 import { httpEnv } from '../../src/config/env.js'
 import { claim, processOne } from '../../src/workers/processor.js'
@@ -13,23 +14,13 @@ import { project } from '../../src/modules/events/project.js'
 import { persist } from '../../src/modules/webhooks/ingest.js'
 import { sample, sign, testSecret } from '../fixtures/meta.js'
 const admin = process.env.TEST_ADMIN_URL
-const logger = pino({ level: 'silent' })
+
 test.skipIf(!admin)(
   'real PostgreSQL inbox, role isolation, concurrency, rollback and lease recovery',
   async () => {
-    const base = new URL(admin!)
-    const runtime = new URL(process.env.TEST_RUNTIME_URL!)
-    if (
-      base.hostname !== '127.0.0.1' ||
-      runtime.host !== base.host ||
-      runtime.username !== 'gateway_app'
-    )
-      throw Error('Use local test roles')
-    const name = 'test_' + randomUUID().replaceAll('-', '')
-    const control = connect(base.href, logger)
-    base.pathname = runtime.pathname = '/' + name
-    const owner = connect(base.href, logger)
-    const { db, pool } = connect(runtime.href, logger)
+    const cluster = await temporaryDatabase()
+    const { owner, runtime, db } = cluster
+    const pool = db
     const config = httpEnv.parse({
       DATABASE_URL: runtime.href,
       META_APP_SECRET: testSecret,
@@ -51,22 +42,16 @@ test.skipIf(!admin)(
         .send(raw)
         .expect(200)
     }
-    const sql = (s: string) => owner.pool.query(s)
+    const sql = (s: string) => owner.query(s)
     const drain = () => processOne(db, config, logger)
     try {
-      await control.pool.query('CREATE DATABASE ' + name)
-      await migrate(owner.db, { migrationsFolder: 'drizzle' })
+      expect(await migrate(owner)).toHaveLength(2)
+      expect(await migrate(owner)).toHaveLength(0)
       await sql(await readFile('scripts/grants.sql', 'utf8'))
-      await expect(ready(owner.pool, true)).rejects.toThrow()
+      await expect(ready(owner, true)).rejects.toThrow()
       await request(app).get('/ready').expect(200)
       for (const n of [1, 2]) {
-        const [t] = await owner.db
-          .insert(tenants)
-          .values({ name: 'org' + n })
-          .returning()
-        await owner.db
-          .insert(accounts)
-          .values({ tenantId: t!.id, wabaId: '100' + n, phoneId: '200' + n, displayPhone: 'synthetic' })
+        await transaction(owner, (tx) => register(tx, 'org' + n, '100' + n, '200' + n, 'synthetic'))
       }
       const data = sample()
       data.entry.push(
@@ -75,14 +60,29 @@ test.skipIf(!admin)(
         ...sample('2002', '1001').entry,
       )
       await Promise.all([submit(data), submit(data), submit(data)])
-      expect(await owner.db.select().from(events)).toHaveLength(1)
+      expect(
+        (
+          await sql(
+            'select processing_status as state,processing_attempts as attempts,last_error as "lastError" from gateway.webhook_events',
+          )
+        ).rows,
+      ).toHaveLength(1)
       expect((await sql('select * from gateway.messages')).rowCount).toBe(0)
       const outcomes = await Promise.all([drain(), drain(), drain()])
       expect(outcomes.filter(Boolean)).toHaveLength(1)
-      const [event] = await owner.db.select().from(events)
+      const [event] = (
+        await sql(
+          'select processing_status as state,processing_attempts as attempts,last_error as "lastError" from gateway.webhook_events',
+        )
+      ).rows
       expect(event).toMatchObject({ state: 'review', attempts: 1, lastError: 'unmapped_receiver' })
       const records = (await sql('select * from gateway.messages')).rows
       expect(records).toHaveLength(26)
+      // The entire historical batch is outside the service window.
+      expect((await sql('select id from gateway.outbound_jobs')).rowCount).toBe(0)
+      expect(
+        (await sql("select id from gateway.contacts where registration_status<>'NEW'")).rowCount,
+      ).toBe(0)
       expect(new Set(records.map((r) => r.tenant_id)).size).toBe(2)
       const payloads = records.map((r) => r.normalized_payload)
       expect(payloads).toEqual(
@@ -182,12 +182,7 @@ test.skipIf(!admin)(
         ).rowCount,
       ).toBe(1)
     } finally {
-      await Promise.all([owner.pool.end(), pool.end()])
-      try {
-        await control.pool.query('DROP DATABASE IF EXISTS ' + name)
-      } finally {
-        await control.pool.end()
-      }
+      await cluster.close()
     }
   },
   30000,
