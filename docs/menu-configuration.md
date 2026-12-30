@@ -24,3 +24,9 @@ Workers need EVENT_PROCESSOR_ENABLED where applicable, REGISTRATION_ENABLED, OUT
 ## Optional Flow
 
 Use a published, static, terminal DETAILS screen with optional category, design, colour and description strings (40, 40, 40 and 120 characters). Return these keys through complete with the issued flow_token. Test nfm_reply on the intended account. Replying in chat accepts one line instead. No dynamic endpoint, encrypted data exchange, picker or external form is implemented. Profile changes and custom requirements use chat. Remove flowId if unsupported.
+
+## Asset gates
+
+Only active options with current tenant approval for all required roles enter the picker. Characters need all six views. Backgrounds and poses require preview and reference. Styles, gallery and output cards require a preview. Packages require their configured poses. Styles also require their configured character, background and poses. Samples require preview and result plus their style, package and output.
+
+Quick requires Classic, wholesale and an available package. Preset requires an eligible style, wholesale and a package. Custom requires eligible styling, poses and an output. If no enabled mode is ready, Create is hidden. Saved selections and confirmation are rechecked against the eligible library. Changed library contents invalidate old replies and suppress stale queued catalogue messages. Send Menu to refresh. Registration, historical snapshots, generation and payment settings are unchanged.

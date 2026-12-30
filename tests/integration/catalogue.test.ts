@@ -1,3 +1,13 @@
+import { runBatch } from '../../scripts/library-batch.js'
+import * as storeModule from '../../src/providers/storage.js'
+import sharp from 'sharp'
+import { createHash } from 'node:crypto'
+import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
+import { applyAsset } from '../../scripts/library-actions.js'
+import { availableLibrary, validSelection, acceptsRole } from '../../src/modules/catalogue/library.js'
+import { loadOptions } from '../../src/database/repositories/catalogue.js'
 import { test, expect, vi } from 'vitest'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
@@ -11,7 +21,7 @@ import { transfer } from '../../src/database/repositories/media.js'
 import { workerEnv } from '../../src/config/env.js'
 import type { Rich } from '../../src/providers/meta-whatsapp/rich.js'
 const local = test.skipIf(!process.env.TEST_ADMIN_URL)
-async function setup() {
+async function setup(seed = true) {
   const cluster = await temporaryDatabase()
   const { owner } = cluster
   const config = workerEnv.parse({ DATABASE_URL: cluster.runtime.href, BUSINESS_DISPLAY_NAME: 'Store' })
@@ -23,11 +33,28 @@ async function setup() {
   ])
   const tenants = (await owner.query('SELECT id FROM gateway.tenants ORDER BY name')).rows
   async function assets() {
-    await owner.query(`INSERT INTO gateway.visual_assets SELECT id,option_id,role,id||'/'||option_id||'/'||role||'.jpg',now()
- FROM gateway.tenants CROSS JOIN (VALUES('vivek','preview'),('vivek','sheet'),('vivek','front'),('vivek','side'),('vivek','back'),('vivek','full'),('kurta','preview'),('kurta','result'),('classic','preview')) x(option_id,role) WHERE name='Brand1'`)
+    await owner.query(`INSERT INTO gateway.visual_assets(tenant_id,option_id,role,object_key,verified_at)
+ SELECT t.id,o.id,x.role,t.id||'/'||o.id||'/'||repeat('a',64)||'/'||x.role||'.jpg',now()
+ FROM gateway.tenants t CROSS JOIN gateway.catalogue_options o
+ CROSS JOIN LATERAL unnest(CASE o.kind
+ WHEN 'character' THEN ARRAY['preview','front','sheet','side','back','full']
+ WHEN 'sample' THEN ARRAY['preview','result']
+ WHEN 'pose' THEN ARRAY['preview','reference']
+ WHEN 'background' THEN ARRAY['preview','reference']
+ ELSE ARRAY['preview'] END) x(role)
+ WHERE t.name='Brand1' AND o.id IN ('vivek','kurta','classic','shop','grey','beige','white','front','quarter','side','detail','wholesale','website')`)
+    await owner.query(
+      'UPDATE gateway.visual_assets SET approved_at=now(),approved_object_key=object_key',
+    )
   }
+  if (seed) await assets()
   const send = vi.fn(async () => ({ status: 'sent' as const, providerId: randomUUID() }))
-  async function inbound(payload: object, id = randomUUID(), name: string | undefined = 'Ravi') {
+  async function inbound(
+    payload: object,
+    id = randomUUID(),
+    name: string | undefined = 'Ravi',
+    dispatch = true,
+  ) {
     const raw = {
       object: 'whatsapp_business_account',
       entry: [
@@ -54,7 +81,7 @@ async function setup() {
       ],
     }
     await transaction(cluster.db, (tx) => project(tx, raw, config, new Date()))
-    await sendOne(cluster.db, 2, send, logger)
+    if (dispatch) await sendOne(cluster.db, 2, send, logger)
   }
   const say = (body: string, name?: string) =>
     inbound({ type: 'text', text: { body } }, randomUUID(), name)
@@ -142,7 +169,7 @@ local(
 local(
   'incomplete registration, missing assets, gallery, demo isolation, custom and preset selections',
   async () => {
-    const { cluster, owner, say, assets, tap, latest, upload, store } = await setup()
+    const { cluster, owner, say, assets, tap, latest, upload, store } = await setup(false)
     try {
       await say('Hello', '')
       await say('Company', '')
@@ -157,9 +184,19 @@ local(
       await tap('menu', 'create', 'custom')
       await upload('4')
       await store()
-      await tap('done', 'pick-vivek', 'pick-grey', 'next', 'pick-shop', 'pick-front', 'count')
+      await tap(
+        'done',
+        'pick-vivek',
+        'next',
+        'next',
+        'pick-grey',
+        'next',
+        'pick-shop',
+        'pick-front',
+        'count',
+      )
       await say('2')
-      await tap('pick-website', 'plain', 'confirm', 'menu', 'create', 'mode', 'preset')
+      await tap('next', 'pick-website', 'plain', 'confirm', 'menu', 'create', 'mode', 'preset')
       await upload('5')
       await store()
       await tap('done', 'pick-classic', 'pick-basic', 'confirm')
@@ -258,4 +295,267 @@ local(
     }
   },
   30000,
+)
+
+local(
+  'approved tenant library gates menus, revocation expires replies and replacements need review',
+  async () => {
+    const { cluster, owner, say, latest, reply, inbound, tenants } = await setup()
+    try {
+      await say('Hi')
+      await say('Royal House')
+      await reply('create')
+      await inbound({ type: 'text', text: { body: 'menu' } }, randomUUID(), 'Ravi', false)
+      const queuedChoice = await reply('create')
+      await owner.query(
+        "UPDATE gateway.visual_assets SET approved_at=NULL, approved_object_key=NULL WHERE role='front' AND option_id='vivek'",
+      )
+      const send = vi.fn()
+      await sendOne(cluster.db, 2, send, logger)
+      expect(send).not.toHaveBeenCalled()
+      expect(
+        (
+          await owner.query(
+            "SELECT id FROM gateway.outbound_jobs WHERE last_error='catalogue_library_changed'",
+          )
+        ).rowCount,
+      ).toBe(1)
+      await inbound(queuedChoice)
+      expect((await latest()).body).toContain('expired')
+      await say('menu')
+      expect((await latest()).rich.choices.some((c) => c.id.endsWith(':create'))).toBe(false)
+      await owner.query(
+        "UPDATE gateway.visual_assets SET approved_at=now(),approved_object_key=object_key WHERE option_id='vivek'",
+      )
+      await say('menu')
+      await reply('create')
+      await expect(
+        owner.query(
+          "UPDATE gateway.visual_assets SET object_key=replace(object_key,repeat('a',64),repeat('b',64)) WHERE option_id='vivek'",
+        ),
+      ).rejects.toMatchObject({ code: '23514' })
+      await transaction(cluster.db, async (tx) => {
+        await scope(tx, tenants[1].id)
+        expect((await tx.query('SELECT * FROM gateway.visual_assets')).rows).toHaveLength(0)
+      })
+      await expect(
+        cluster.db.query('UPDATE gateway.visual_assets SET approved_at=now()'),
+      ).rejects.toMatchObject({ code: '42501' })
+    } finally {
+      await cluster.close()
+    }
+  },
+  30000,
+)
+
+local(
+  'all 80 required mappings gate their seeded options and dependent presets',
+  async () => {
+    const { cluster, tenants } = await setup(false)
+    try {
+      const options = await transaction(cluster.db, async (tx) => {
+        await scope(tx, tenants[0].id)
+        return loadOptions(tx, tenants[0].id)
+      })
+      const roles: Record<string, string[]> = {
+        character: ['preview', 'sheet', 'front', 'side', 'back', 'full'],
+        background: ['preview', 'reference'],
+        pose: ['preview', 'reference'],
+        sample: ['preview', 'result'],
+        package: [],
+      }
+      expect(availableLibrary(options)).toHaveLength(0)
+      for (const o of options)
+        for (const r of roles[o.kind] ?? ['preview']) {
+          expect(acceptsRole(o.kind, r)).toBe(true)
+          o.assets[r] = o.id + '/' + r
+        }
+      expect(availableLibrary(options)).toHaveLength(42)
+      expect(acceptsRole('output', 'result')).toBe(false)
+      let total = 0
+      const saved = {
+        style: 'classic',
+        character: 'vivek',
+        background: 'beige',
+        package: 'basic',
+        poses: ['front'],
+        output: 'wholesale',
+      }
+      expect(validSelection(saved, availableLibrary(options))).toBe(true)
+      for (const o of options)
+        for (const [role, key] of Object.entries(o.assets)) {
+          delete o.assets[role]
+          const library = availableLibrary(options)
+          expect(library.map((x) => x.id)).not.toContain(o.id)
+          if (o.id === 'front') {
+            expect(library.some((x) => ['package', 'style', 'sample'].includes(x.kind))).toBe(false)
+            expect(validSelection(saved, library)).toBe(false)
+          }
+          o.assets[role] = key
+          total++
+        }
+      expect(total).toBe(80)
+    } finally {
+      await cluster.close()
+    }
+  },
+  30000,
+)
+
+local(
+  'publication is pending, approval reads back exact bytes and replacement resets review',
+  async () => {
+    const { cluster, owner, tenants } = await setup(false)
+    try {
+      const put = vi.fn(async () => {})
+      const verify = vi.fn(async () => {})
+      const apply = (
+        action: '--publish' | '--approve' | '--revoke',
+        content = 'first',
+        role = 'preview',
+      ) =>
+        applyAsset(
+          owner,
+          { put, verify },
+          action,
+          tenants[0].id,
+          'people',
+          role,
+          Buffer.from(content),
+          'jpeg',
+        )
+      const visible = async () =>
+        transaction(cluster.db, async (tx) => {
+          await scope(tx, tenants[0].id)
+          return availableLibrary(await loadOptions(tx, tenants[0].id)).map((o) => o.id)
+        })
+      await expect(apply('--publish', 'first', 'front')).rejects.toThrow('Invalid role')
+      expect(put).not.toHaveBeenCalled()
+      await apply('--publish')
+      expect(await visible()).toEqual([])
+      verify.mockRejectedValueOnce(Error('mismatch'))
+      await expect(apply('--approve')).rejects.toThrow('mismatch')
+      expect(await visible()).toEqual([])
+      await apply('--approve')
+      expect(verify).toHaveBeenCalledWith(
+        expect.stringContaining(tenants[0].id + '/people/'),
+        Buffer.from('first'),
+        'image/jpeg',
+      )
+      await apply('--publish')
+      expect(await visible()).toEqual(['people'])
+      await apply('--publish', 'second')
+      expect(await visible()).toEqual([])
+      await expect(apply('--approve')).rejects.toThrow('No matching')
+      await apply('--approve', 'second')
+      await apply('--revoke', 'second')
+      expect(await visible()).toEqual([])
+    } finally {
+      await cluster.close()
+    }
+  },
+  30000,
+)
+
+local(
+  'private batch validates, resumes without overwrites and checks all signed previews',
+  async () => {
+    const { cluster, owner, tenants } = await setup(false)
+    const root = await mkdtemp(join(tmpdir(), 'library-fixture-'))
+    try {
+      await owner.query("UPDATE gateway.tenants SET onboarding_config='{}'")
+      const admin = new URL(process.env.TEST_ADMIN_URL!)
+      admin.pathname = cluster.runtime.pathname
+      vi.stubEnv('DATABASE_URL', cluster.runtime.href)
+      vi.stubEnv('MIGRATION_DATABASE_URL', admin.href)
+      vi.stubEnv('LIBRARY_TENANT_ID', tenants[0].id)
+      vi.stubEnv('R2_BUCKET', 'test-bucket')
+      const objects = new Map<string, Buffer>()
+      const putNew = vi.fn(async (key: string, data: Buffer) => {
+        if (objects.has(key)) throw Error('duplicate')
+        objects.set(key, data)
+      })
+      vi.spyOn(storeModule, 'storage').mockReturnValue({
+        exists: async (key) => objects.has(key),
+        putNew,
+        put: async () => {
+          throw Error('overwrite')
+        },
+        verify: async (key, data) => {
+          expect(objects.get(key)?.equals(data)).toBe(true)
+        },
+        sign: async (key) => 'https://mock.invalid/' + key,
+      })
+      vi.stubGlobal(
+        'fetch',
+        async (link: string) =>
+          new Response(new Uint8Array(objects.get(new URL(link).pathname.slice(1))!), {
+            headers: { 'content-type': 'image/jpeg' },
+          }),
+      )
+      const csv = ['library,option_id,role,path,width,height,bytes,sha256,provenance,approval,r2_status']
+      for (const { kind, id } of (await owner.query('SELECT kind,id FROM gateway.catalogue_options'))
+        .rows) {
+        await mkdir(join(root, kind, id), { recursive: true })
+        for (const role of [
+          'preview',
+          'front',
+          'side',
+          'sheet',
+          'back',
+          'full',
+          'reference',
+          'result',
+        ]) {
+          if (!acceptsRole(kind, role)) continue
+          const file = [kind, id, role + '.jpg'].join('/')
+          const width = 300 + csv.length
+          const data = await sharp({ create: { width, height: 300, channels: 3, background: 'white' } })
+            .jpeg()
+            .toBuffer()
+          await writeFile(join(root, file), data)
+          csv.push(
+            [
+              kind,
+              id,
+              role,
+              file,
+              width,
+              300,
+              data.length,
+              createHash('sha256').update(data).digest('hex'),
+              'fixture',
+              'pending',
+              '',
+            ].join(','),
+          )
+        }
+      }
+      await writeFile(join(root, 'manifest.csv'), csv.join('\n'))
+      await writeFile(join(root, 'unrelated.jpg'), 'ignored')
+      const { plan } = await runBatch([root])
+      await expect(runBatch([root, '--publish', 'wrong'])).rejects.toThrow()
+      expect(objects.size).toBe(0)
+      expect((await runBatch([root, '--stage', plan])).signed).toBe(39)
+      expect((await owner.query('SELECT * FROM gateway.visual_assets')).rowCount).toBe(0)
+      const publish = () => runBatch([root, '--publish', plan])
+      expect((await publish()).signed).toBe(39)
+      expect((await publish()).signed).toBe(39)
+      expect(putNew).toHaveBeenCalledTimes(80)
+      expect(
+        (await owner.query('SELECT * FROM gateway.visual_assets WHERE approved_at IS NULL')).rowCount,
+      ).toBe(80)
+      await owner.query(
+        "UPDATE gateway.visual_assets SET object_key=tenant_id::text||'/changed' WHERE option_id='people'",
+      )
+      await expect(publish()).rejects.toThrow('conflicting mapping')
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllGlobals()
+      vi.unstubAllEnvs()
+      await cluster.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  },
+  90000,
 )

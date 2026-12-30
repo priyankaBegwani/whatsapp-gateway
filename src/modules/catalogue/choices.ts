@@ -12,8 +12,14 @@ export const commands: Record<string, string> = {
   रद्द: 'cancel',
 }
 export const prompts: Record<string, [string, string]> = {
-  style: ['Choose a look', 'स्टाइल चुनें'],
-  lighting: ['Choose lighting and composition', 'रोशनी और स्टाइल चुनें'],
+  style: [
+    'Choose a look. The photos illustrate the style. Check the model in your request summary.',
+    'स्टाइल चुनें। तस्वीरें स्टाइल के उदाहरण हैं। अनुरोध के सारांश में मॉडल का नाम देखें।',
+  ],
+  lighting: [
+    'Choose lighting and composition. The photos are examples. Your selected model stays the same.',
+    'रोशनी और स्टाइल चुनें। तस्वीरें उदाहरण हैं। आपका चुना हुआ मॉडल नहीं बदलेगा।',
+  ],
   character: ['Choose a character', 'मॉडल चुनें'],
   background: ['Select a setting', 'बैकग्राउंड चुनें'],
   pose: ['Choose a pose', 'पोज़ चुनें'],

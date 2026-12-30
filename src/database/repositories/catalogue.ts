@@ -77,6 +77,17 @@ export type Snapshot = {
   definitions: Option[]
   summary: string
 }
+export async function loadOptions(tx: Tx, tenant: string) {
+  return (
+    await tx.query<Option>(
+      `SELECT o.id,o.title,o.kind,o.description,o.version,o.config,
+ coalesce(jsonb_object_agg(v.role,v.object_key) FILTER(WHERE v.role IS NOT NULL),'{}') assets
+ FROM gateway.catalogue_options o LEFT JOIN gateway.visual_assets v ON v.option_id=o.id AND v.tenant_id=$1 AND v.approved_at IS NOT NULL AND v.approved_object_key=v.object_key
+ WHERE (o.tenant_id IS NULL OR o.tenant_id=$1) AND o.active AND 'mens-ethnic'=ANY(o.categories) GROUP BY o.id ORDER BY o.kind,o.position,o.id`,
+      [tenant],
+    )
+  ).rows
+}
 export function catalogueRepo(tx: Tx, a: Account, contact: string) {
   const ids = [a.tenantId, a.accountId, contact]
   async function items(id: string) {
@@ -95,15 +106,7 @@ export function catalogueRepo(tx: Tx, a: Account, contact: string) {
           contact,
         ])
       ).rows[0] ?? { language: 'en', preferences: {}, conversation: {} }
-      const options = (
-        await tx.query<Option>(
-          `SELECT o.id,o.title,o.kind,o.description,o.version,o.config,
- coalesce(jsonb_object_agg(v.role,v.object_key) FILTER(WHERE v.role IS NOT NULL),'{}') assets
- FROM gateway.catalogue_options o LEFT JOIN gateway.visual_assets v ON v.option_id=o.id AND v.tenant_id=$1
- WHERE o.active AND 'mens-ethnic'=ANY(o.categories) GROUP BY o.id ORDER BY o.kind,o.position,o.id`,
-          [a.tenantId],
-        )
-      ).rows
+      const options = await loadOptions(tx, a.tenantId)
       const draft = (
         await tx.query<Draft>(
           "SELECT * FROM gateway.catalogue_drafts WHERE contact_id=$1 AND status='draft' FOR UPDATE",

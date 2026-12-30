@@ -294,22 +294,33 @@ pgTest(
     const { once } = await import('node:events')
     const { cluster, submit, dispatch, profiles, jobs } = await setup()
     async function runUntil(expected: string) {
-      const child = spawn(process.execPath, ['--import', 'tsx', 'src/worker.ts'], {
+      // Windows kill() terminates immediately. Exercise the same graceful handler via a pipe.
+      const windows = process.platform === 'win32'
+      const entry = windows
+        ? [
+            '--input-type=module',
+            '-e',
+            `await import('./src/worker.ts')
+        process.stdin.once('data',()=>{process.stdin.pause();process.emit('SIGTERM')})`,
+          ]
+        : ['src/worker.ts']
+      const child = spawn(process.execPath, ['--import', 'tsx', ...entry], {
         env: {
           DATABASE_URL: cluster.runtime.href,
           LOG_LEVEL: 'silent',
           NODE_ENV: 'test',
           OUTBOUND_ENABLED: 'false',
         },
-        stdio: 'ignore',
+        stdio: windows ? ['pipe', 'ignore', 'ignore'] : 'ignore',
       })
       const closed = once(child, 'close')
       try {
         await vi.waitFor(async () => expect((await profiles())[0]?.registration_status).toBe(expected), {
-          timeout: 5000,
+          timeout: windows ? 20000 : 5000,
         })
       } finally {
-        child.kill('SIGTERM')
+        if (windows) child.stdin?.end('stop')
+        else child.kill('SIGTERM')
         expect((await closed)[0]).toBe(0)
       }
     }
@@ -331,7 +342,7 @@ pgTest(
       await cluster.close()
     }
   },
-  30000,
+  process.platform === 'win32' ? 90000 : 30000,
 )
 
 pgTest(

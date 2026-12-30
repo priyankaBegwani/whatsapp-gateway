@@ -1,3 +1,4 @@
+import { availableLibrary, libraryDigest, validSelection } from './library.js'
 import { commands, prompts, selectOption } from './choices.js'
 import { createHash, randomUUID } from 'node:crypto'
 import { z } from 'zod'
@@ -26,11 +27,6 @@ function styleOnly(s: Selection) {
   delete copy.sample
   return copy
 }
-export function available(o: Option) {
-  return o.kind === 'character'
-    ? ['preview', 'sheet', 'front', 'side', 'back', 'full'].every((k) => o.assets[k])
-    : o.kind !== 'sample' || !!(o.assets.preview && o.assets.result)
-}
 export async function journey(
   tx: Tx,
   a: Account,
@@ -50,9 +46,10 @@ export async function journey(
   if (state.paused && !['resume', 'जारी'].includes(command) && m.reply?.id !== state.token + ':resume')
     return
   state.paused = false
-  const library = loaded.options.filter(available)
+  const library = availableLibrary(loaded.options)
   const last = history.find((item) => !item.demo && item.status === 'confirmed')
-  const preferred = p.preferences.style ? p.preferences : last ? styleOnly(last.selection) : undefined
+  const saved = p.preferences.style ? p.preferences : last ? styleOnly(last.selection) : undefined
+  const preferred = saved && validSelection(saved, library) ? saved : undefined
   const by = (kind: string) => library.filter((o) => o.kind === kind)
   const find = (id?: string) => library.find((o) => o.id === id)
   const samples = f.demo ? by('sample') : []
@@ -60,7 +57,11 @@ export async function journey(
     ? library.filter((o) => ['style', 'gallery', 'character'].includes(o.kind) && o.assets.preview)
     : []
   const showSamples = !!(gallery.length || samples.length)
-  const canCreate = f.quick || f.preset || (f.custom && by('character').length > 0)
+  const packages = by('package').length > 0 && find('wholesale')?.kind === 'output'
+  const quick = f.quick && packages && find('classic')?.kind === 'style'
+  const preset = f.preset && packages && by('style').length > 0
+  const custom = f.custom && by('style').length > 0 && by('output').length > 0 && by('pose').length > 0
+  const canCreate = quick || preset || custom
   let photos = d ? await repo.items(d.id) : []
   const screen = state.screen ?? 'menu'
   const stamp = () =>
@@ -85,18 +86,22 @@ export async function journey(
     sample = b('gallery', 'View Samples', 'नमूने देखें'),
     edit = b('edit', 'Edit', 'बदलें')
   const modes = () => [
-    ...(f.quick ? [b('quick', 'Quick Catalogue', 'झटपट कैटलॉग')] : []),
-    ...(f.preset ? [b('preset', 'Preset Photoshoot', 'तैयार स्टाइल')] : []),
-    ...(f.custom && by('character').length ? [b('custom', 'Custom Photoshoot', 'अपनी पसंद')] : []),
+    ...(quick ? [b('quick', 'Quick Catalogue', 'झटपट कैटलॉग')] : []),
+    ...(preset ? [b('preset', 'Preset Photoshoot', 'तैयार स्टाइल')] : []),
+    ...(custom ? [b('custom', 'Custom Photoshoot', 'अपनी पसंद')] : []),
   ]
   let prefix = ''
   async function say(next: string, body: string, choices: Choice[] = [], extra: Partial<Rich> = {}) {
     const token = randomUUID()
+    choices = choices.filter(
+      (x) => (canCreate || x.id !== 'create') && (showSamples || x.id !== 'gallery'),
+    )
     if (!choices.length && !extra.flow) choices = [menu]
     Object.assign(state, { screen: next, token, choices, stamp: stamp() })
     await repo.save(p, d)
     const rich: Rich = {
       ...extra,
+      libraryDigest: libraryDigest(library),
       hi: hi(),
       choices: choices.map((x) => ({ ...x, id: token + ':' + x.id })),
     }
@@ -437,6 +442,7 @@ export async function journey(
   if (action === 'save') {
     const item = history.find((x) => x.id === state.focus && !x.demo && x.status === 'confirmed')
     if (!item) return stale()
+    if (!validSelection(item.selection, library)) return stale()
     p.preferences = styleOnly(item.selection)
     return say('saved', t('Default style saved.', 'पसंद सहेजी गई।'), [create, menu])
   }
@@ -481,6 +487,7 @@ export async function journey(
       return say('cancelled', t('Draft cancelled.', 'अनुरोध रद्द।'), [create, menu])
     action = 'create'
   }
+  if (action === 'reuse' && (!preferred || !canCreate)) return stale()
   if (action === 'create' && preferred)
     return say(
       'reuse',
@@ -646,7 +653,7 @@ export async function journey(
       b('style', 'Style', 'स्टाइल'),
       ...(by('character').length ? [b('character', 'Character', 'मॉडल')] : []),
       b('background', 'Background', 'बैकग्राउंड'),
-      b('package', 'Package', 'पैकेज'),
+      ...(by('package').length ? [b('package', 'Package', 'पैकेज')] : []),
       b('pose', 'Poses', 'पोज़'),
       b('output', 'Format', 'फॉर्मेट'),
       b('branding', 'Branding', 'ब्रांडिंग'),
@@ -714,7 +721,7 @@ export async function journey(
   }
   if (d.demo && s.style) {
     const preset = defaults(s.style)
-    Object.assign(s, preset)
+    Object.assign(s, preset, { output: find(s.sample)?.config.output ?? preset.output! })
   }
   if (d.mode === 'custom' && !s.character)
     return say('error', t('Please select a character.', 'मॉडल चुनें।'), [edit, cancel])
@@ -737,7 +744,7 @@ export async function journey(
     !s.style ||
     !s.output ||
     (!d.demo && (!s.background || !s.count || !s.poses?.length)) ||
-    refs.some((id) => !find(id))
+    !validSelection(s, library)
   ) {
     d.step = 'upload'
     return say(

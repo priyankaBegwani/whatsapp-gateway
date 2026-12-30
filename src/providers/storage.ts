@@ -19,6 +19,22 @@ export function storage() {
     maxAttempts: 1,
   })
   return {
+    async exists(Key: string) {
+      try {
+        await client.send(new HeadObjectCommand({ Bucket, Key }), {
+          abortSignal: AbortSignal.timeout(10000),
+        })
+        return true
+      } catch (error) {
+        if (error instanceof Error && error.name === 'NotFound') return false
+        throw error
+      }
+    },
+    async putNew(Key: string, Body: Buffer, ContentType: string) {
+      await client.send(new PutObjectCommand({ Bucket, Key, Body, ContentType, IfNoneMatch: '*' }), {
+        abortSignal: AbortSignal.timeout(12000),
+      })
+    },
     async sign(Key: string) {
       try {
         const obj = await client.send(new HeadObjectCommand({ Bucket, Key }), {
@@ -34,6 +50,21 @@ export function storage() {
       } catch {
         return
       }
+    },
+    async verify(Key: string, expected: Buffer, type: string) {
+      const response = await client.send(new GetObjectCommand({ Bucket, Key }), {
+        abortSignal: AbortSignal.timeout(12000),
+      })
+      if (
+        !response.Body ||
+        response.ContentLength !== expected.length ||
+        response.ContentType !== type
+      ) {
+        if (response.Body && 'destroy' in response.Body) response.Body.destroy()
+        throw Error('Published asset metadata mismatch')
+      }
+      if (!expected.equals(await response.Body.transformToByteArray()))
+        throw Error('Published bytes mismatch')
     },
     async put(Key: string, Body: Buffer, ContentType: string) {
       await client.send(new PutObjectCommand({ Bucket, Key, Body, ContentType }), {

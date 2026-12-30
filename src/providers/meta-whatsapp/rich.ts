@@ -5,6 +5,7 @@ export type Choice = {
   description?: string | undefined
 }
 export type Rich = {
+  libraryDigest?: string
   choices: Choice[]
   image?: string | undefined
   carousel?: boolean | undefined
