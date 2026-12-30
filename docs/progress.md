@@ -1,9 +1,9 @@
 # Whollio conversation handoff
 
-30 December 2026. The approved workflow is local, opt-in and uncommitted. Read [the seven workflow diagrams and configuration](photo-workflow.md). The legacy Phase 2.1 path stays enabled for tenants that have not selected photoWorkflow.
+30 December 2026. The workflow code is local, opt-in and uncommitted. Supabase migration 0006 and runtime grants are applied. Read [the seven workflow diagrams and configuration](photo-workflow.md). The legacy Phase 2.1 path stays enabled for tenants that have not selected photoWorkflow.
 
 - Start with src/modules/catalogue/photo-flow.ts and plans.ts. The gateway keeps the existing WhatsApp inbox, contact lock, approved resource checks, drafts and transactional outbound jobs. A direct upload is retained while the welcome menu is shown. Pricing preserves the active step.
-- Migration 0006_photo_credits.sql and scripts/grants.sql cover per-identity grants, per-photo versions, reservations, payment events and the ledger. Never apply them to production without separate approval. Check migration history before rollout.
+- With owner approval, rehearsed and rolled back, then committed 0006_photo_credits.sql and scripts/grants.sql together on Supabase. Verified all six LF checksums, seven scoped tables, permissions and read access as gateway_app. The delivery job FK clears on retention cleanup. Do not rerun the SQL manually. Preserve LF checksum 472f5c0d645149e9467186daab13f13ac5918b62d68565641e0f03840322d04a. Use an LF checkout for migration commands.
 - src/database/repositories/generation.ts submits each new attempt once. A missing provider ID after ambiguous submission requires reconciliation. Do not resubmit an unknown request automatically. Verified output belongs under the customer prefix in private R2.
 - The companion mvp/apps/catalogue-api/src/render.ts is the deployment entry point. It runs an authenticated fal API separately from the mock Playground. See generation.ts and generation.test.ts. No Render deployment, provider spending, credential changes or real WhatsApp sends were performed.
 - There was no existing Lab UI. The executable Conversation Lab uses synthetic inbox fixtures with a disposable PostgreSQL cluster, npm run lab and tests/integration/catalogue.test.ts. Local tests do not establish real payment, device, model fidelity or cost acceptance.

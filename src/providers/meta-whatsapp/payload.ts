@@ -15,6 +15,8 @@ const media = z.looseObject({
   filename: z.string().optional(),
 })
 const reply = z.looseObject({ id: id, title: z.string(), description: z.string().optional() })
+// Native carousel quick replies carry the option token in button.payload.
+const quickReply = z.object({ payload: id, text: z.string() })
 const message = z.looseObject({
   id,
   from: id.optional(),
@@ -95,12 +97,15 @@ export function normalize(
       ? m[type]
       : undefined
   const interactive = type === 'interactive' ? m.interactive : undefined
+  const button = type === 'button' ? quickReply.safeParse(m.button).data : undefined
   const action =
     interactive?.type === 'button_reply'
       ? interactive.button_reply
       : interactive?.type === 'list_reply'
         ? interactive.list_reply
-        : undefined
+        : button
+          ? { id: button.payload, title: button.text }
+          : undefined
   const kind = interactive?.nfm_reply
     ? 'flow'
     : attachment
@@ -113,8 +118,8 @@ export function normalize(
           ? 'contacts'
           : type === 'location' && m.location
             ? 'location'
-            : action && interactive
-              ? interactive.type
+            : action
+              ? (interactive?.type ?? 'button_reply')
               : 'unknown'
   return {
     wabaId,
