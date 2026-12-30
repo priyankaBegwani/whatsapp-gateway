@@ -18,6 +18,10 @@ The approved batch reused all 80 private R2 keys and registered 80 distinct pend
 
 The owner authorized Urban and the three corrections. The Urban preview now uses Vivek in the modern interior. The sharing card spells AVAILABLE correctly, the gallery pair carries an AI-generated demo disclosure, and the synthetic sherwani result shows the six buttons and staggered embroidery. Each approved JPEG was verified through a signed link. Prior versions remain private for rollback.
 
-The owner retained classic, shop, royal, luxury and festival as illustrative style examples. The five existing signed JPEGs matched their reviewed hashes. All 80 mappings are approved for Phase 2.1 and the runtime reports 42 of 42 options eligible. The catalogue remains disabled. Presets still use Vivek. Custom lighting preserves the selected model. The local English and Hindi prompts explain this distinction. No deployment, handset verification or Phase 3 work occurred.
+The owner retained classic, shop, royal, luxury and festival as illustrative style examples. The five existing signed JPEGs matched their reviewed hashes. All 80 mappings are approved for Phase 2.1 and the runtime reports 42 of 42 options eligible. Catalogue conversations and carousel mode are now enabled for the active tenant (version 1). Presets still use Vivek. Custom lighting preserves the selected model. The local English and Hindi prompts explain this distinction. No deployment, handset verification or Phase 3 work occurred.
 
 Demo limitations include Vivek's head-only front and profile references, small background crops and synthetic garment illustrations. Keep synthetic examples clearly labeled. Do not claim exact embroidery replication or customer results.
+
+## Carousel trial
+
+Supabase readback confirmed catalogue and carousel enabled, with Quick, Preset, Custom, history and Hindi defaults. Demo, gallery, generation and payments remain off. Local rendering matched six style and four character cards to signed R2 previews and reply IDs. Local outbound sending is off. Verify Render worker revision and configuration, then test customer-initiated conversations on Android and iPhone. No Meta delivery or handset acceptance was tested.
