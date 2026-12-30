@@ -3,6 +3,17 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sharp from 'sharp'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+// Leave headroom for clients that centre-crop the card to a wider aspect ratio.
+export async function carouselPreview(bytes: Buffer) {
+  const background = '#f3f1ed'
+  return sharp(bytes, { limitInputPixels: 40000000 })
+    .rotate()
+    .flatten({ background })
+    .resize(1200, 552, { fit: 'contain', background })
+    .extend({ top: 62, bottom: 62, left: 0, right: 0, background })
+    .jpeg({ quality: 92 })
+    .toBuffer()
+}
 export async function brandPhoto(bytes: Buffer, logo: Buffer) {
   const base = sharp(bytes, { limitInputPixels: 40000000 })
   const { width, height } = await base.metadata()
@@ -45,7 +56,7 @@ export function storage() {
       throw Error('Invalid image')
     return Buffer.from(await object.Body.transformToByteArray())
   }
-  return {
+  const store = {
     signInput(Key: string) {
       return getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), { expiresIn: 900 })
     },
@@ -75,7 +86,7 @@ export function storage() {
         abortSignal: AbortSignal.timeout(12000),
       })
     },
-    async sign(Key: string) {
+    async sign(Key: string, layout?: 'carousel'): Promise<string | undefined> {
       try {
         const obj = await client.send(new HeadObjectCommand({ Bucket, Key }), {
           abortSignal: AbortSignal.timeout(3000),
@@ -86,6 +97,23 @@ export function storage() {
           !['image/jpeg', 'image/png'].includes(obj.ContentType ?? '')
         )
           return
+        if (layout === 'carousel') {
+          const tenant = Key.split('/')[0]
+          if (!tenant || !obj.ETag) return
+          const hash = createHash('sha256')
+            .update(JSON.stringify([Key, obj.ETag]))
+            .digest('hex')
+          const card = tenant + '/carousel/v1/' + hash + '.jpg'
+          if (!(await store.exists(card))) {
+            const bytes = await carouselPreview(await read(Key))
+            try {
+              await store.putNew(card, bytes, 'image/jpeg')
+            } catch (error) {
+              if (!(error instanceof Error && error.name === 'PreconditionFailed')) throw error
+            }
+          }
+          return getSignedUrl(client, new GetObjectCommand({ Bucket, Key: card }), { expiresIn: 900 })
+        }
         return await getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), { expiresIn: 900 })
       } catch {
         return
@@ -112,6 +140,7 @@ export function storage() {
       })
     },
   }
+  return store
 }
 export async function retrieve(version: string, token: string, id: string, phone: string, get = fetch) {
   const headers = { Authorization: 'Bearer ' + token }

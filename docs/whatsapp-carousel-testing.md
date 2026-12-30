@@ -16,6 +16,8 @@ Run on Android and iPhone separately. Record date, OS, WhatsApp version, Graph v
 
 ## Diagnosing a single card
 
+Native cards use private, on-demand JPEG copies under the tenant's `carousel/v1/` prefix. The gateway fits the entire source into the middle 552 pixels of a 1200 × 676 canvas and keys the copy by source path and ETag. Single-card fallback and generation retain the original assets. Check a new carousel on both phones with Classic Studio, Luxury and Vivek. Verify hair and feet remain visible where present in the source, then check that Select opens the correct option. Already delivered messages retain their previous headers.
+
 Use Preset Photoshoot after upload for six styles or Custom Photoshoot for four characters. Quick Catalogue offers packages without images. A Next tap on a six-style prompt indicates single-card fallback, even when the original job has carousel enabled and its receipt is marked read.
 
 Check worker logs for these outcomes.

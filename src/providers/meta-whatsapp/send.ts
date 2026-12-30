@@ -14,7 +14,7 @@ export function metaSender(
   version: string,
   token: string,
   post: typeof fetch = fetch,
-  sign: (key: string) => Promise<string | undefined> = async () => undefined,
+  sign: (key: string, layout?: 'carousel') => Promise<string | undefined> = async () => undefined,
   logger?: Pick<Logger, 'info' | 'warn'>,
 ): SendText {
   const send: SendText = async ({ phoneId, target, body, rich }) => {

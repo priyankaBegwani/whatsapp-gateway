@@ -45,7 +45,7 @@ export function sendInteractiveCarousel(text: string, cards: Choice[], hi = fals
 export async function render(
   text: string,
   r: Rich,
-  sign: (key: string) => Promise<string | undefined>,
+  sign: (key: string, layout?: 'carousel') => Promise<string | undefined>,
   fallback = false,
 ) {
   const { flow, hi } = r
@@ -72,7 +72,7 @@ export async function render(
   if (r.carousel && !fallback) {
     choices = r.choices.filter((x) => x.image)
     const cards = await Promise.all(
-      choices.map(async (c) => ({ ...c, image: c.image ? await sign(c.image) : undefined })),
+      choices.map(async (c) => ({ ...c, image: c.image ? await sign(c.image, 'carousel') : undefined })),
     )
     if (cards.every((c) => c.image)) return sendInteractiveCarousel(text, cards, hi)
   }

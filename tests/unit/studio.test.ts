@@ -1,10 +1,40 @@
 import { test, expect, vi } from 'vitest'
 import sharp from 'sharp'
 import { pino } from 'pino'
-import { retrieve } from '../../src/providers/storage.js'
+import { carouselPreview, retrieve } from '../../src/providers/storage.js'
 import { metaSender } from '../../src/providers/meta-whatsapp/send.js'
 import { render, sendInteractiveCarousel } from '../../src/providers/meta-whatsapp/rich.js'
 const choices = ['a', 'b'].map((id) => ({ title: id, id, image: id }))
+test('portrait top and bottom survive a wide centre crop on carousel cards', async () => {
+  const source = await sharp({ create: { width: 310, height: 590, channels: 3, background: 'white' } })
+    .composite([
+      {
+        input: { create: { width: 310, height: 16, channels: 3, background: 'red' } },
+        gravity: 'north',
+      },
+      {
+        input: { create: { width: 310, height: 16, channels: 3, background: 'blue' } },
+        gravity: 'south',
+      },
+    ])
+    .png()
+    .toBuffer()
+  const card = await carouselPreview(source)
+  expect(await sharp(card).metadata()).toMatchObject({ width: 1200, height: 676, format: 'jpeg' })
+  const crop = await sharp(card).extract({ left: 0, top: 38, width: 1200, height: 600 }).raw().toBuffer()
+  expect(crop[(30 * 1200 + 600) * 3 + 1]).toBeLessThan(30)
+  expect(crop[(570 * 1200 + 600) * 3]).toBeLessThan(30)
+})
+test('only native carousel cards request fitted previews', async () => {
+  const sign = vi.fn(async (key: string, layout?: 'carousel') => (layout ? 'card/' + key : key))
+  await render('Look', { choices, carousel: true }, sign)
+  expect(sign.mock.calls).toEqual([
+    ['a', 'carousel'],
+    ['b', 'carousel'],
+  ])
+  await render('Look', { choices, carousel: true }, sign, true)
+  expect(sign).toHaveBeenLastCalledWith('a')
+})
 test('carousel selection ids, fallback on unavailable images, and rejection without ambiguous retry', async () => {
   const sign = async (key: string) => 'https://example.org/' + key
   const rich = { choices, carousel: true }
