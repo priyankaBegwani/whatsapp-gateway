@@ -45,7 +45,7 @@ test.skipIf(!admin)(
     const sql = (s: string) => owner.query(s)
     const drain = () => processOne(db, config, logger)
     try {
-      expect(await migrate(owner)).toHaveLength(5)
+      expect(await migrate(owner)).toHaveLength(6)
       expect(await migrate(owner)).toHaveLength(0)
       await sql(await readFile('scripts/grants.sql', 'utf8'))
       await expect(ready(owner, true)).rejects.toThrow()

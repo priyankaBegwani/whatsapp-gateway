@@ -1,3 +1,10 @@
+import { createCheckout, paymentNotice } from '../../src/database/repositories/checkout.js'
+import { processAnalysis } from '../../src/database/repositories/analysis.js'
+import * as studio from '../../src/modules/catalogue/journey.js'
+import type { Lab } from '../../src/modules/catalogue/photo-flow.js'
+import { processGeneration } from '../../src/database/repositories/generation.js'
+import { photosRepo } from '../../src/database/repositories/photos.js'
+import { offers } from '../../src/modules/catalogue/plans.js'
 import { runBatch } from '../../scripts/library-batch.js'
 import * as storeModule from '../../src/providers/storage.js'
 import sharp from 'sharp'
@@ -117,6 +124,269 @@ async function setup(seed = true) {
   }
   return { cluster, owner, assets, say, latest, tap, reply, inbound, upload, store, put, tenants }
 }
+async function labSetup(live = false) {
+  const fixture = await setup()
+  await fixture.owner.query('UPDATE gateway.tenants SET onboarding_config=$1', [
+    { catalogue: { enabled: true, photoWorkflow: true, generation: live, demo: true } },
+  ])
+  const lab: Lab = { garment: 'Kurta', payment: 'pending', fail: false }
+  const journey = studio.journey
+  const spy = vi
+    .spyOn(studio, 'journey')
+    .mockImplementation((tx, a, c, m, t, f, fresh) =>
+      journey(tx, a, c, m, t, f, fresh, live ? undefined : lab),
+    )
+  async function close() {
+    spy.mockRestore()
+    vi.unstubAllEnvs()
+    await fixture.cluster.close()
+  }
+  return { ...fixture, lab, close }
+}
+local(
+  'Conversation Lab: signed checkout mapping resumes an interrupted upload, analysis runs only once',
+  async () => {
+    const { cluster, owner, say, tap, upload, store, latest, close } = await labSetup(true)
+    for (const [key, value] of Object.entries({
+      RAZORPAY_KEY_ID: 'test',
+      RAZORPAY_KEY_SECRET: 'test',
+      RAZORPAY_WEBHOOK_SECRET: 'test',
+      CATALOGUE_API_BASE_URL: 'https://example.invalid',
+      CATALOGUE_API_KEY: 'x'.repeat(32),
+      CATALOGUE_ANALYSIS_ENABLED: 'true',
+    }))
+      vi.stubEnv(key, value)
+    try {
+      await owner.query('UPDATE gateway.tenants SET onboarding_config=$1', [
+        {
+          catalogue: {
+            enabled: true,
+            photoWorkflow: true,
+            demo: true,
+            payments: true,
+            generation: true,
+          },
+        },
+      ])
+      await say('Hi')
+      await tap('try')
+      await upload('999')
+      await store()
+      await say('pricing')
+      await tap('buy-starter')
+      const link = vi.fn(async (_tenant: string, order: string) => ({
+        id: 'plink_test',
+        reference_id: order,
+        amount: 39900,
+        currency: 'INR' as const,
+        short_url: 'https://example.invalid/pay',
+      }))
+      await createCheckout(cluster.db, link)
+      expect((await latest()).body).toContain('https://example.invalid/pay')
+      expect(await createCheckout(cluster.db, link)).toBe(false)
+      const [tenant, order] = link.mock.calls[0]!
+      const notice = {
+        tenant,
+        link: 'plink_test',
+        event: {
+          order,
+          id: 'evt1',
+          payment: 'pay_1',
+          currency: 'INR' as const,
+          paise: 39900,
+          status: 'verified' as const,
+        },
+      }
+      await paymentNotice(cluster.db, notice)
+      await paymentNotice(cluster.db, notice)
+      expect((await latest()).body).toContain('10 paid')
+      await tap('done')
+      expect(await processAnalysis(cluster.db, async () => 'Kurta')).toBe(true)
+      expect((await latest()).body).toContain('Kurta')
+      expect(await processAnalysis(cluster.db, async () => 'Kurta')).toBe(false)
+    } finally {
+      await close()
+    }
+  },
+  60000,
+)
+local(
+  'Conversation Lab: photo-first, pricing interruption, revisions, earlier approval, second garment, paid package and retries',
+  async () => {
+    const { cluster, owner, lab, say, tap, latest, store, inbound, upload, close } = await labSetup()
+    const flush = async () => {
+      while (
+        await sendOne(cluster.db, 2, async () => ({ status: 'sent', providerId: randomUUID() }), logger)
+      )
+        continue
+    }
+    try {
+      await inbound({ type: 'image', image: { id: '800', caption: '101' } })
+      expect((await latest()).body).toContain('Hi Ravi, welcome to Whollio!')
+      expect((await latest()).rich.choices.map((x) => x.title)).toEqual([
+        'Try for Free',
+        'View Before & After',
+        'View Pricing',
+      ])
+      await store()
+      await tap('beforeAfter', 'menu', 'pricing')
+      expect((await latest()).body).toContain('₹2,499')
+      await tap('return', 'try', 'done')
+      expect((await latest()).body).toContain('101')
+      await tap('confirmGarment', 'pick-classic', 'recommended', 'confirm')
+      const first = await latest()
+      expect(first.body).toContain('1 revision remaining')
+      await say('pricing')
+      await tap('return', 'changes')
+      lab.fail = true
+      await say('new background')
+      expect((await latest()).body).toContain('1 revision remaining')
+      lab.fail = false
+      lab.changes = { background: 'white' }
+      await tap('changes')
+      await say('white background')
+      delete lab.changes
+      expect((await latest()).body).toContain('0 revisions remaining')
+      expect((await latest()).rich.choices.some((x) => x.id.endsWith(':changes'))).toBe(false)
+      await tap('versions')
+      const original = (await latest()).rich.choices[1]!.id.split(':')[1]!
+      await tap(original, 'approvePhoto', 'plain')
+      await flush()
+      expect((await latest()).body).toContain('one free photo remaining')
+      expect(
+        (await owner.query('SELECT final_key FROM gateway.catalogue_photos')).rows[0].final_key,
+      ).toBe(first.rich.image)
+      await tap('finish')
+      await say('Hi')
+      expect((await latest()).body).toContain('1 free')
+      await tap('try')
+      await upload('801')
+      await store()
+      await tap('done', 'confirmGarment', 'pick-classic', 'recommended', 'confirm')
+      expect((await latest()).body).toContain('1 revision remaining')
+      await tap('approvePhoto', 'plain')
+      await flush()
+      expect((await latest()).body).toContain('completed your free trial')
+      await tap('pricing', 'buy-starter', 'checkPayment')
+      expect((await latest()).body).toContain('pending')
+      lab.payment = 'failed'
+      await tap('checkPayment')
+      expect((await latest()).body).toContain('failed')
+      lab.payment = 'verified'
+      await tap('checkPayment')
+      expect((await latest()).body).toContain('10 paid')
+      await tap('try')
+      await upload('802')
+      await store()
+      await tap('done', 'confirmGarment', 'pick-classic', 'recommended', 'confirm')
+      for (let i = 3; i > 0; i--) {
+        expect((await latest()).body).toContain(
+          i + (i === 1 ? ' revision remaining' : ' revisions remaining'),
+        )
+        await tap('changes')
+        await say('change pose')
+      }
+      expect((await latest()).body).toContain('0 revisions remaining')
+      await tap('approvePhoto', 'plain')
+      await flush()
+      expect((await latest()).body).toContain('9 paid')
+      expect((await owner.query('SELECT count(*)::int n FROM gateway.photo_versions')).rows[0].n).toBe(7)
+    } finally {
+      await close()
+    }
+  },
+  60000,
+)
+local(
+  'Conversation Lab: greeting, same garment, one-time payment, no revision transfer',
+  async () => {
+    const { cluster, owner, say, tap, upload, store, latest, close } = await labSetup()
+    try {
+      await say('Hi')
+      await tap('try')
+      await upload('900')
+      await store()
+      await tap(
+        'done',
+        'confirmGarment',
+        'pick-classic',
+        'recommended',
+        'confirm',
+        'approvePhoto',
+        'plain',
+      )
+      await sendOne(cluster.db, 2, async () => ({ status: 'sent', providerId: randomUUID() }), logger)
+      await tap('another', 'same', 'sameSettings', 'confirm')
+      expect((await latest()).body).toContain('1 revision remaining')
+      const c = (await owner.query('SELECT * FROM gateway.contacts')).rows[0]
+      const account = { tenantId: c.tenant_id, accountId: c.whatsapp_account_id, settings: {} }
+      const work = <T>(task: (w: ReturnType<typeof photosRepo>) => Promise<T>) =>
+        transaction(cluster.db, async (tx) => {
+          await scope(tx, c.tenant_id)
+          return task(photosRepo(tx, account, c))
+        })
+      const order = await work((w) => w.order(offers()[0]!))
+      const event = {
+        order: order.id,
+        id: 'abc',
+        payment: '123',
+        status: 'verified' as const,
+        paise: 4900,
+        currency: 'INR' as const,
+      }
+      expect(await work((w) => w.payment({ ...event, paise: 1 }))).toBe(false)
+      expect(
+        (await Promise.all([work((w) => w.payment(event)), work((w) => w.payment(event))])).filter(
+          Boolean,
+        ),
+      ).toHaveLength(1)
+      expect(await work((w) => w.open())).toMatchObject({ free: 0, paid: 1 })
+      const photo = (await work((w) => w.list()))[0]!
+      expect(
+        (
+          await Promise.all([
+            work((w) => w.revise(photo.id, 'one')),
+            work((w) => w.revise(photo.id, 'two')),
+          ])
+        ).filter(Boolean),
+      ).toHaveLength(1)
+    } finally {
+      await close()
+    }
+  },
+  60000,
+)
+local(
+  'Conversation Lab: asynchronous provider submission and polling publish a private preview once',
+  async () => {
+    const { cluster, say, tap, upload, store, latest, close } = await labSetup(true)
+    vi.stubEnv('CATALOGUE_API_BASE_URL', 'https://example.invalid')
+    vi.stubEnv('CATALOGUE_API_KEY', 'x'.repeat(32))
+    try {
+      await say('Hi')
+      await tap('try')
+      await upload('901')
+      await store()
+      await tap('done', 'confirmGarment', 'pick-classic', 'recommended', 'confirm')
+      expect((await latest()).body).toContain('being prepared')
+      await processGeneration(cluster.db, async () => ({ status: 'pending', id: 'request-1' }))
+      await say('pricing')
+      await cluster.owner.query('UPDATE gateway.photo_attempts SET available_at=now()')
+      await processGeneration(cluster.db, async (w) => ({
+        status: 'success',
+        key: [w.tenant, 'customers', w.contact, 'photos', w.photo, w.attempt + '.jpg'].join('/'),
+        preferences: w.preferences,
+      }))
+      expect((await latest()).body).toContain('Whollio Catalogue Packages')
+      await tap('return')
+      expect((await latest()).rich.image).toContain('/customers/')
+      expect(await processGeneration(cluster.db, async () => ({ status: 'failed' }))).toBe(false)
+    } finally {
+      await close()
+    }
+  },
+  60000,
+)
 local(
   'Quick upload keeps the next step visible and accepts the original button or typed Done',
   async () => {
@@ -574,6 +844,12 @@ local(
         objects.set(key, data)
       })
       vi.spyOn(storeModule, 'storage').mockReturnValue({
+        signInput: async () => {
+          throw Error('unexpected generation')
+        },
+        brand: async () => {
+          throw Error('unexpected branding')
+        },
         exists: async (key) => objects.has(key),
         putNew,
         put: async () => {

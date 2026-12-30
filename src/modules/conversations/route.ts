@@ -30,6 +30,8 @@ export async function route(
     return
   const target = address(m)
   if (!target) return
+  if (config.catalogue?.enabled && config.catalogue.photoWorkflow)
+    return journey(tx, account, c, m, target, config.catalogue)
   if (c.registration_status === 'COMPLETED')
     return config.catalogue?.enabled
       ? journey(tx, account, c, m, target, config.catalogue)

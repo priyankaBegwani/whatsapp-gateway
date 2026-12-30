@@ -1,3 +1,8 @@
+import { razorpayConfig, links, verifyRazorpay } from './providers/razorpay.js'
+import { createCheckout, paymentNotice } from './database/repositories/checkout.js'
+import { catalogueApi, generationConfig, detect } from './providers/catalogue-api.js'
+import { processAnalysis } from './database/repositories/analysis.js'
+import { processGeneration } from './database/repositories/generation.js'
 import { storage, retrieve } from './providers/storage.js'
 import { transfer } from './database/repositories/media.js'
 import { pino } from 'pino'
@@ -34,6 +39,7 @@ export async function start(config: HttpConfig | WorkerConfig) {
     },
   })
   const pool = connect(config.DATABASE_URL, logger)
+  const payment = razorpayConfig()
   const enabled = !('PORT' in config) || config.EVENT_PROCESSOR_ENABLED
   const store = enabled && config.OUTBOUND_ENABLED ? storage() : undefined
   const stop = new AbortController()
@@ -55,6 +61,16 @@ export async function start(config: HttpConfig | WorkerConfig) {
             logger,
             config,
             ready: check,
+            ...(payment
+              ? {
+                  payment: async (body: Buffer, signature: string, id: string) => {
+                    const notice = verifyRazorpay(body, signature, id, payment.secret)
+                    if (!notice) return false
+                    await paymentNotice(pool, notice)
+                    return true
+                  },
+                }
+              : {}),
             ingest: (bytes, payload) => persist(pool, bytes, payload),
           }),
         )
@@ -86,7 +102,34 @@ export async function start(config: HttpConfig | WorkerConfig) {
             'media',
           ),
         )
-      const sender = metaSender(version, token, fetch, store?.sign, logger)
+      const api = generationConfig()
+      if (payment)
+        loops.push(poll(() => createCheckout(pool, links(payment)), logger, stop.signal, 'checkout'))
+      if (api && store) {
+        const run = catalogueApi(api, store)
+        if (api.analysis)
+          loops.push(
+            poll(
+              () => processAnalysis(pool, async (key) => detect(api, await store.signInput(key))),
+              logger,
+              stop.signal,
+              'analysis',
+            ),
+          )
+        loops.push(poll(() => processGeneration(pool, run), logger, stop.signal, 'photos'))
+      }
+      const send = metaSender(version, token, fetch, store?.sign, logger)
+      const sender: typeof send = async (message) => {
+        const r = message.rich
+        if (store && r?.finalPhoto && r.logoKey && r.image) {
+          try {
+            r.image = await store.brand(r.image, r.logoKey)
+          } catch {
+            return { status: 'retry', reason: 'brand_failed' }
+          }
+        }
+        return send(message)
+      }
       loops.push(
         poll(
           () => sendOne(pool, config.OUTBOUND_MAX_ATTEMPTS, sender, logger),

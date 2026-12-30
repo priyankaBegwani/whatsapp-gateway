@@ -14,6 +14,7 @@
     "worker": "node dist/worker.js",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "lab": "node -e \"if(!process.env.TEST_ADMIN_URL || !process.env.TEST_RUNTIME_URL) throw Error('Local test database URLs required')\" && vitest run tests/integration/catalogue.test.ts -t \"Conversation Lab\"",
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",

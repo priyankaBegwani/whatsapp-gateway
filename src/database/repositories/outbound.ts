@@ -63,6 +63,9 @@ export async function claimOutbound(db: Database, max: number) {
  JOIN gateway.whatsapp_accounts a ON a.id=j.whatsapp_account_id AND a.tenant_id=j.tenant_id
  JOIN gateway.tenants t ON t.id=j.tenant_id
  WHERE j.status IN ('pending','sending') AND j.available_at<=now()
+ AND (j.rich->>'afterFinal' IS NULL OR j.expires_at<=now() OR EXISTS (
+ SELECT 1 FROM gateway.outbound_jobs earlier WHERE earlier.id=(j.rich->>'afterFinal')::uuid
+ AND earlier.contact_id=j.contact_id AND earlier.status='sent'))
  ORDER BY j.available_at,j.created_at,j.id LIMIT 1 FOR UPDATE OF j SKIP LOCKED
  )
  UPDATE gateway.outbound_jobs j SET status=due.outcome,
@@ -95,6 +98,13 @@ export async function settle(db: Database, job: Job, result: Delivery, max: numb
         seconds,
       ],
     )
+    if (updated.rows[0]?.sent_at && job.logical_key.startsWith('photo-final:')) {
+      await scope(tx, job.tenant_id)
+      await tx.query(
+        "UPDATE gateway.catalogue_photos SET status='delivered' WHERE delivery_job=$1 AND contact_id=$2 AND status='approved'",
+        [job.id, job.contact_id],
+      )
+    }
     if (updated.rows[0]?.sent_at && job.logical_key === 'welcome') {
       await scope(tx, job.tenant_id)
       await tx.query(

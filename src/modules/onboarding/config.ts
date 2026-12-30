@@ -19,11 +19,13 @@ export const workflowSchema = z.strictObject({
         .regex(/^\+?[1-9]\d{6,14}$/)
         .optional(),
       pricing: text.optional(),
-      generation: z.literal(false).default(false),
-      payments: z.literal(false).default(false),
+      photoWorkflow: z.boolean().default(false),
+      generation: z.boolean().default(false),
+      payments: z.boolean().default(false),
       version: z.number().int().positive().default(1),
       labels: z.record(z.string(), z.tuple([text.max(20), text.max(20)])).default({}),
     })
+    .refine((f) => (!f.generation && !f.payments) || (f.enabled && f.photoWorkflow))
     .optional(),
   businessName: text.max(120),
   welcomeMessage: text,

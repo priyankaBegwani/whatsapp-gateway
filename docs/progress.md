@@ -1,4 +1,19 @@
-# Gateway Phase 2.1
+# Whollio conversation handoff
+
+30 December 2026. The approved workflow is local, opt-in and uncommitted. Read [the seven workflow diagrams and configuration](photo-workflow.md). The legacy Phase 2.1 path stays enabled for tenants that have not selected photoWorkflow.
+
+- Start with src/modules/catalogue/photo-flow.ts and plans.ts. The gateway keeps the existing WhatsApp inbox, contact lock, approved resource checks, drafts and transactional outbound jobs. A direct upload is retained while the welcome menu is shown. Pricing preserves the active step.
+- Migration 0006_photo_credits.sql and scripts/grants.sql cover per-identity grants, per-photo versions, reservations, payment events and the ledger. Never apply them to production without separate approval. Check migration history before rollout.
+- src/database/repositories/generation.ts submits each new attempt once. A missing provider ID after ambiguous submission requires reconciliation. Do not resubmit an unknown request automatically. Verified output belongs under the customer prefix in private R2.
+- The companion mvp/apps/catalogue-api/src/render.ts is the deployment entry point. It runs an authenticated fal API separately from the mock Playground. See generation.ts and generation.test.ts. No Render deployment, provider spending, credential changes or real WhatsApp sends were performed.
+- There was no existing Lab UI. The executable Conversation Lab uses synthetic inbox fixtures with a disposable PostgreSQL cluster, npm run lab and tests/integration/catalogue.test.ts. Local tests do not establish real payment, device, model fidelity or cost acceptance.
+- Next, review the operator configuration and rehearse Razorpay test-mode callbacks, a capped owner-approved fal edit, signed R2 access and a customer-initiated WhatsApp delivery before enabling any live tenant.
+
+### Local verification
+
+The full serial gateway run passed 58 tests across 8 files. After the final pricing-interruption and menu refinements, all four Conversation Lab journeys passed again, along with gateway type checking, lint, build and Prettier with automatic line-ending detection. Default formatting reported line-ending differences in the Windows checkout. The local Node version was 24.20.0. Repeat on the gateway's declared Node 26 runtime before deployment. Catalogue API type checking and 11 local tests passed, with the separate Playground budget database test skipped.
+
+## Previous Phase 2.1 status
 
 Opt-in catalogue planning now uses the Phase 1 inbox, registration and outbound jobs. See [customer flows](customer-conversation-flows.md), [architecture](architecture.md) and the [client rehearsal](client-demo-guide.md). One open draft per contact doubles as its upload session. Demo requests have a separate flag and never enter the internal event outbox. Generation and payments remain disabled.
 

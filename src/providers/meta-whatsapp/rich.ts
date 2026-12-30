@@ -5,6 +5,9 @@ export type Choice = {
   description?: string | undefined
 }
 export type Rich = {
+  logoKey?: string
+  afterFinal?: string
+  finalPhoto?: boolean
   libraryDigest?: string
   choices: Choice[]
   image?: string | undefined
@@ -76,6 +79,7 @@ export async function render(
   if (r.carousel) r = cardFallback(r)
   choices = r.choices
   const link = r.image ? await sign(r.image) : undefined
+  if (r.finalPhoto && !link) throw Error('Final image unavailable')
   if (r.image && !link && r.download)
     return {
       type: 'text',

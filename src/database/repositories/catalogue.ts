@@ -53,6 +53,19 @@ export type Item = {
   digest: string | null
 }
 export type Conversation = {
+  started?: boolean
+  currentPhoto?: string
+  chosenVersion?: string
+  order?: string
+  garment?: string
+  prompt?: {
+    screen: string
+    body: string
+    choices: Choice[]
+    extra: Partial<import('../../providers/meta-whatsapp/rich.js').Rich>
+    page: number
+  }
+  interrupted?: Conversation['prompt']
   screen?: string
   token?: string
   stamp?: string
@@ -165,12 +178,12 @@ export function catalogueRepo(tx: Tx, a: Account, contact: string) {
         [contact, field, value],
       )
     },
-    async confirm(snapshot: Snapshot) {
+    async confirm(snapshot: Snapshot, planOnly = true) {
       await tx.query(
         `WITH request AS(INSERT INTO gateway.catalogue_requests(tenant_id,contact_id,draft_id,demo,snapshot)
  VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING tenant_id,contact_id,draft_id,demo)
- INSERT INTO gateway.catalogue_events(tenant_id,contact_id,draft_id) SELECT tenant_id,contact_id,draft_id FROM request WHERE NOT demo`,
-        [a.tenantId, contact, snapshot.requestId, snapshot.demo, snapshot],
+ INSERT INTO gateway.catalogue_events(tenant_id,contact_id,draft_id) SELECT tenant_id,contact_id,draft_id FROM request WHERE NOT demo AND $6`,
+        [a.tenantId, contact, snapshot.requestId, snapshot.demo, snapshot, planOnly],
       )
     },
     async approve(id: string) {

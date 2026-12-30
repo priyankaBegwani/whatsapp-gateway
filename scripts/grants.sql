@@ -14,3 +14,5 @@ GRANT SELECT ON gateway.catalogue_options,gateway.visual_assets,gateway.photosho
 GRANT SELECT,INSERT,UPDATE ON gateway.customer_brand_preferences,gateway.catalogue_drafts,gateway.catalogue_request_items,gateway.media_jobs TO gateway_app;
 GRANT INSERT ON gateway.catalogue_events TO gateway_app;
 GRANT INSERT,SELECT ON gateway.catalogue_requests TO gateway_app;
+GRANT SELECT,INSERT,UPDATE ON gateway.credit_grants,gateway.catalogue_photos,gateway.photo_attempts,gateway.payment_orders TO gateway_app;
+GRANT SELECT,INSERT ON gateway.credit_ledger,gateway.payment_events,gateway.photo_versions TO gateway_app;

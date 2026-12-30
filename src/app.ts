@@ -7,12 +7,13 @@ import { authenticated, validToken } from './providers/meta-whatsapp/auth.js'
 import { envelope } from './providers/meta-whatsapp/payload.js'
 
 interface Dependencies {
+  payment?: (body: Buffer, signature: string, id: string) => Promise<boolean>
   config: HttpConfig
   logger: Logger
   ingest: (body: Buffer, payload: unknown) => Promise<void>
   ready: () => Promise<void>
 }
-export function createApp({ config, logger, ingest, ready }: Dependencies) {
+export function createApp({ config, logger, ingest, ready, payment }: Dependencies) {
   const app = express()
   app.disable('x-powered-by')
   app.disable('etag')
@@ -45,6 +46,23 @@ export function createApp({ config, logger, ingest, ready }: Dependencies) {
     }
   })
   const path = '/webhooks/whatsapp'
+  if (payment)
+    app.post(
+      '/webhooks/razorpay',
+      express.raw({ type: 'application/json', inflate: false, limit: '256kb' }),
+      async (req, res) => {
+        if (!Buffer.isBuffer(req.body)) {
+          res.sendStatus(400)
+          return
+        }
+        const ok = await payment(
+          req.body,
+          req.get('X-Razorpay-Signature') ?? '',
+          req.get('X-Razorpay-Event-Id') ?? '',
+        )
+        res.sendStatus(ok ? 200 : 401)
+      },
+    )
   app.get(path, (req, res) => {
     const q = req.query
     const challenge = q['hub.challenge']

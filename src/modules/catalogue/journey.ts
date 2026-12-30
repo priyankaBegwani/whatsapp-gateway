@@ -1,3 +1,7 @@
+import { razorpayConfig } from '../../providers/razorpay.js'
+import { generationConfig } from '../../providers/catalogue-api.js'
+import { photosRepo } from '../../database/repositories/photos.js'
+import { photoFlow, type Lab } from './photo-flow.js'
 import { availableLibrary, libraryDigest, validSelection } from './library.js'
 import { commands, prompts, selectOption } from './choices.js'
 import { createHash, randomUUID } from 'node:crypto'
@@ -35,15 +39,23 @@ export async function journey(
   target: Recipient,
   f: NonNullable<Workflow['catalogue']>,
   fresh = false,
+  lab?: Lab,
 ) {
   const repo = catalogueRepo(tx, a, c.id)
   const loaded = await repo.load()
   const { profile: p, history } = loaded
   let d = loaded.draft
   const state = p.conversation
+  const wallet = f.photoWorkflow ? photosRepo(tx, a, c) : undefined
+  const balance = await wallet?.open()
   const input = fresh ? '' : (m.text?.trim() ?? '')
   const command = input.toLowerCase()
-  if (state.paused && !['resume', 'जारी'].includes(command) && m.reply?.id !== state.token + ':resume')
+  if (
+    !wallet &&
+    state.paused &&
+    !['resume', 'जारी'].includes(command) &&
+    m.reply?.id !== state.token + ':resume'
+  )
     return
   state.paused = false
   const library = availableLibrary(loaded.options)
@@ -93,6 +105,7 @@ export async function journey(
     ...(custom ? [b('custom', 'Custom Photoshoot', 'अपनी पसंद')] : []),
   ]
   let prefix = ''
+  let finalJob: string | undefined
   async function say(next: string, body: string, choices: Choice[] = [], extra: Partial<Rich> = {}) {
     // Receiving another photo must not invalidate the current upload buttons.
     const currentStamp = stamp()
@@ -105,9 +118,11 @@ export async function journey(
     )
     if (!choices.length && !extra.flow) choices = [menu]
     Object.assign(state, { screen: next, token, choices, stamp: currentStamp })
+    if (wallet) state.prompt = { screen: next, body, choices, extra, page: state.page ?? 0 }
     await repo.save(p, d)
     const rich: Rich = {
       ...extra,
+      ...(finalJob ? { afterFinal: finalJob } : {}),
       libraryDigest: libraryDigest(library),
       hi: hi(),
       choices: choices.map((x) => ({ ...x, id: token + ':' + x.id })),
@@ -214,6 +229,56 @@ export async function journey(
     action = screen
   } else state.page = 0
   const media = ['image', 'document'].includes(m.kind)
+  const flow =
+    wallet && balance
+      ? photoFlow({
+          wallet,
+          balance,
+          state,
+          c,
+          screen,
+          say,
+          library,
+          lab,
+          repo,
+          menu,
+          canCreate,
+          input,
+          command,
+          media: m.media,
+          draft: () => d,
+          setDraft: async (draft) => {
+            d = draft
+            photos = await repo.items(draft.id)
+          },
+          demoImage,
+          tenant: a.tenantId,
+          live: f.generation && !!generationConfig(),
+          payments: f.payments && !!razorpayConfig(),
+          deliver: async (id, key, logoKey) =>
+            (finalJob = await enqueue(
+              tx,
+              a,
+              c.id,
+              target,
+              m.timestamp,
+              'photo-final:' + id + ':' + m.messageId,
+              'Your approved catalogue photo',
+              {
+                image: key,
+                choices: [],
+                libraryDigest: libraryDigest(library),
+                finalPhoto: true,
+                ...(logoKey ? { logoKey } : {}),
+              },
+            )),
+        })
+      : undefined
+  if (flow) {
+    const result = await flow.before(action)
+    if (result === null) return
+    action = result
+  }
   if (media && !fresh) {
     if (!m.media?.id || d?.demo || !canCreate)
       return say(
@@ -226,6 +291,8 @@ export async function journey(
     const currentGroup = d.selection.group ?? 1
     if (logo) d.selection.group = 0
     const added = await repo.receive(d, m.media.id, m.media.filename)
+    if (flow && added && !logo && m.media.caption?.trim())
+      inputDetails(m.media.caption.trim().slice(0, 240))
     if (logo) d.selection.group = currentGroup
     photos = await repo.items(d.id)
     if (logo && added) d.selection.logo = photos.findLast((x) => x.group_no === 0)?.id ?? ''
@@ -240,7 +307,8 @@ export async function journey(
     )
       return repo.save(p, d)
     state.lastAck = Date.now()
-    action = logo ? 'branding' : d.mode === 'pending' ? 'mode' : 'upload'
+    if (flow && !state.started && !logo) return flow.home()
+    action = logo ? 'branding' : !flow && d.mode === 'pending' ? 'mode' : 'upload'
   }
   if (!action && uploading) {
     const doneLabel = state.choices?.find((x) => x.id === 'done')?.title.toLowerCase()
@@ -324,7 +392,7 @@ export async function journey(
     action = prior[screen] ?? (d ? 'resume' : 'menu')
     if (!d && ['style', 'upload', 'edit'].includes(action)) action = 'menu'
   }
-  if (action === 'menu') return home()
+  if (action === 'menu') return flow ? flow.home() : home()
   if (action === 'showDemo') {
     if (!demoImage) return stale()
     return say(
@@ -540,7 +608,7 @@ export async function journey(
       [b('reuse', 'Use Last Style', 'पिछली पसंद'), b('mode', 'Choose New Style', 'नई पसंद'), menu],
     )
   if (action === 'resume') action = d ? (d.mode === 'pending' ? 'mode' : d.step) : 'menu'
-  if (action === 'menu') return home()
+  if (action === 'menu') return flow ? flow.home() : home()
   if (
     d?.demo &&
     [
@@ -693,6 +761,7 @@ export async function journey(
       )
     return say('upload', [heading, status, hint].filter(Boolean).join('\n\n'), [done, manage, cancel])
   }
+  if (flow && action === 'done' && ready && !d.demo) return flow.analyse(d, garments)
   if (action === 'done')
     action =
       d.mode === 'quick'
@@ -729,6 +798,7 @@ export async function journey(
     const o = find(action.slice(5))
     if (!o || o.kind !== (screen === 'lighting' ? 'style' : screen)) return stale()
     const next = selectOption(screen, o, s, defaults)
+    if (flow && screen === 'style' && !d.demo) return flow.settings(d)
     if (!next) return stale()
     action = next
   }
@@ -755,6 +825,7 @@ export async function journey(
       t('How many photos per design? Enter 1 to 10.', 'हर डिज़ाइन की कितनी फोटो? 1 से 10 लिखें।'),
       [back],
     )
+  if (flow && action === 'branding' && !d.demo) action = 'summary'
   if (action === 'branding') {
     d.step = 'branding'
     return say('branding', t('Brand preferences for future output', 'ब्रांड की पसंद'), [
@@ -829,29 +900,36 @@ export async function journey(
     '\n' +
     describe(s).slice(0, 620) +
     '\n' +
-    t(
-      'Planning only. Live photoshoots are not connected. No charge.',
-      'केवल योजना। अभी नई फोटो नहीं बनेंगी। कोई शुल्क नहीं।',
-    )
+    (flow && !d.demo
+      ? flow.cost(s, groups.size)
+      : t(
+          'Planning only. Live photoshoots are not connected. No charge.',
+          'केवल योजना। अभी नई फोटो नहीं बनेंगी। कोई शुल्क नहीं।',
+        ))
   d.step = 'summary'
   if (action === 'summary')
     return say('summary', summary, [b('confirm', 'Confirm', 'पुष्टि करें'), edit, cancel], {
       image: find(s.sample)?.assets.preview,
     })
-  await repo.confirm({
-    version: 1,
-    tenantId: a.tenantId,
-    customerId: c.id,
-    requestId: d.id,
-    mode: d.mode,
-    demo: d.demo,
-    selection: s,
-    items: photos,
-    definitions: library.filter((o) => refs.includes(o.id)),
-    summary,
-  })
+  if (flow && !d.demo && !(await flow.start(d, groups))) return
+  await repo.confirm(
+    {
+      version: 1,
+      tenantId: a.tenantId,
+      customerId: c.id,
+      requestId: d.id,
+      mode: d.mode,
+      demo: d.demo,
+      selection: s,
+      items: photos,
+      definitions: library.filter((o) => refs.includes(o.id)),
+      summary,
+    },
+    !flow,
+  )
   state.focus = d.id
   d.status = d.demo ? 'preview' : 'confirmed'
+  if (flow && !d.demo) return flow.showPhoto()
   if (d.demo)
     return say(
       'preview',

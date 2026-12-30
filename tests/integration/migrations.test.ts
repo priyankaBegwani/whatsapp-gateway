@@ -29,6 +29,7 @@ test.skipIf(!process.env.TEST_ADMIN_URL)(
         { version: '0003_catalogue.sql', baseline: false },
         { version: '0004_library.sql', baseline: false },
         { version: '0005_asset_approval.sql', baseline: false },
+        { version: '0006_photo_credits.sql', baseline: false },
       ])
       expect((await db.query('SELECT * FROM gateway.contacts')).rows[0]).toMatchObject({
         id: original.id,

@@ -3,6 +3,25 @@ import { getSignedUrl } from '@aws-sdk/s3-request-presigner'
 import sharp from 'sharp'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+export async function brandPhoto(bytes: Buffer, logo: Buffer) {
+  const base = sharp(bytes, { limitInputPixels: 40000000 })
+  const { width, height } = await base.metadata()
+  const stamp = await sharp(logo, { limitInputPixels: 40000000 })
+    .rotate()
+    .resize({
+      width: Math.round(width * 0.18),
+      height: Math.round(height * 0.12),
+      fit: 'inside',
+      withoutEnlargement: true,
+    })
+    .png()
+    .toBuffer({ resolveWithObject: true })
+  const margin = Math.round(width * 0.03)
+  return base
+    .composite([{ input: stamp.data, top: margin, left: width - margin - stamp.info.width }])
+    .jpeg({ quality: 94 })
+    .toBuffer()
+}
 export function storage() {
   const {
     R2_ACCOUNT_ID: account,
@@ -18,7 +37,28 @@ export function storage() {
     credentials: { accessKeyId, secretAccessKey },
     maxAttempts: 1,
   })
+  async function read(Key: string) {
+    const object = await client.send(new GetObjectCommand({ Bucket, Key }), {
+      abortSignal: AbortSignal.timeout(12000),
+    })
+    if (!object.Body || !object.ContentLength || object.ContentLength > 16000000)
+      throw Error('Invalid image')
+    return Buffer.from(await object.Body.transformToByteArray())
+  }
   return {
+    signInput(Key: string) {
+      return getSignedUrl(client, new GetObjectCommand({ Bucket, Key }), { expiresIn: 900 })
+    },
+    async brand(key: string, logo: string) {
+      if (key.split('/')[0] !== logo.split('/')[0]) throw Error('Wrong tenant')
+      const output = key.replace(/\.jpg$/, '-branded.jpg')
+      if (!(await this.exists(output))) {
+        const result = await brandPhoto(await read(key), await read(logo))
+        if (result.length > 5000000) throw Error('Image too large')
+        await this.putNew(output, result, 'image/jpeg')
+      }
+      return output
+    },
     async exists(Key: string) {
       try {
         await client.send(new HeadObjectCommand({ Bucket, Key }), {
