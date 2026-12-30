@@ -19,7 +19,7 @@ import { project } from '../../src/modules/events/project.js'
 import { sendOne } from '../../src/modules/outbound/processor.js'
 import { transfer } from '../../src/database/repositories/media.js'
 import { workerEnv } from '../../src/config/env.js'
-import type { Rich } from '../../src/providers/meta-whatsapp/rich.js'
+import { render, type Rich } from '../../src/providers/meta-whatsapp/rich.js'
 const local = test.skipIf(!process.env.TEST_ADMIN_URL)
 async function setup(seed = true) {
   const cluster = await temporaryDatabase()
@@ -42,7 +42,7 @@ async function setup(seed = true) {
  WHEN 'pose' THEN ARRAY['preview','reference']
  WHEN 'background' THEN ARRAY['preview','reference']
  ELSE ARRAY['preview'] END) x(role)
- WHERE t.name='Brand1' AND o.id IN ('vivek','kurta','classic','shop','grey','beige','white','front','quarter','side','detail','wholesale','website')`)
+ WHERE t.name='Brand1' AND o.id IN ('vivek','kurta','classic','shop','grey','beige','white','front','quarter','side','detail','wholesale','website','pair')`)
     await owner.query(
       'UPDATE gateway.visual_assets SET approved_at=now(),approved_object_key=object_key',
     )
@@ -118,6 +118,43 @@ async function setup(seed = true) {
   return { cluster, owner, assets, say, latest, tap, reply, inbound, upload, store, put, tenants }
 }
 local(
+  'Quick upload keeps the next step visible and accepts the original button or typed Done',
+  async () => {
+    const { cluster, say, latest, tap, upload, store, reply, inbound } = await setup()
+    try {
+      await say('Hi')
+      await say('Shop')
+      await tap('create', 'quick')
+      const original = await reply('done')
+      const oldCancel = await reply('cancel')
+      await upload('700')
+      expect((await latest()).body).toContain('1 photo received')
+      expect((await latest()).rich.choices.map((c) => c.title)).toEqual([
+        'Choose package',
+        'Manage photos',
+        'Cancel',
+      ])
+      await inbound(original)
+      expect((await latest()).body).toContain('Still saving')
+      await store()
+      await say('hello')
+      expect((await latest()).body).toContain('Choose package')
+      await say('ok')
+      expect((await latest()).rich.choices.some((c) => c.id.endsWith(':resume'))).toBe(false)
+      await say('Done')
+      await reply('pick-basic')
+      await inbound(oldCancel)
+      expect((await latest()).body).toContain('expired')
+      await tap('resume')
+      await reply('pick-basic')
+    } finally {
+      await cluster.close()
+    }
+  },
+  30000,
+)
+
+local(
   'company first, saved identity, concurrent intake, grouping, restart, stale buttons and exactly one scoped snapshot',
   async () => {
     const { cluster, owner, say, latest, tap, reply, inbound, upload, store, put, tenants } =
@@ -131,12 +168,12 @@ local(
       await tap('manage', 'group')
       await upload('3')
       await tap('done')
-      expect((await latest()).body).toContain('Stored 0')
+      expect((await latest()).body).toContain('Still saving')
       await store()
       expect(put).toHaveBeenCalledTimes(3)
       await cluster.restart()
       await say('Hi')
-      await tap('resume', 'done', 'pick-standard')
+      await tap('done', 'pick-standard')
       expect((await latest()).body).toContain('Design groups: 2')
       const payload = await reply('confirm')
       const id = randomUUID()
@@ -144,6 +181,8 @@ local(
       await tap('save', 'create', 'reuse')
       await inbound(payload)
       expect((await latest()).body).toContain('expired')
+      expect((await latest()).rich.choices.some((c) => c.id.endsWith(':resume'))).toBe(false)
+      await reply('done')
       expect((await owner.query('SELECT * FROM gateway.catalogue_events')).rows).toHaveLength(1)
       const snapshots = (await owner.query('SELECT snapshot FROM gateway.catalogue_requests')).rows
       expect(snapshots[0].snapshot.items).toHaveLength(3)
@@ -166,6 +205,64 @@ local(
   },
   30000,
 )
+local(
+  'Show Demo opens the approved pair for new and returning customers without changing a request',
+  async () => {
+    const { cluster, owner, say, latest, tap, reply, inbound, upload, tenants } = await setup()
+    try {
+      await owner.query('UPDATE gateway.tenants SET onboarding_config=$1', [
+        { catalogue: { enabled: true, demo: true, gallery: false } },
+      ])
+      await say('Hi')
+      await say('Store')
+      const home = ['Create Catalogue', 'Show Demo', 'More Options']
+      expect((await latest()).rich.choices.map((c) => c.title)).toEqual(home)
+      await tap('showDemo')
+      const { rich, body } = await latest()
+      expect(body).toContain('prerecorded AI example')
+      expect(rich.image).toBe(tenants[0].id + '/pair/' + 'a'.repeat(64) + '/preview.jpg')
+      expect(await render(body, rich, async () => 'https://example.org/signed')).toMatchObject({
+        interactive: { type: 'button', header: { image: { link: 'https://example.org/signed' } } },
+      })
+      expect(await render(body, rich, async () => undefined)).toMatchObject({
+        interactive: { body: { text: expect.stringContaining('unavailable') } },
+      })
+      expect((await owner.query('select * from gateway.catalogue_drafts')).rowCount).toBe(0)
+      await tap('menu')
+      expect((await latest()).rich.choices.map((c) => c.title)).toEqual(home)
+      await tap('more')
+      await reply('history')
+      await say('menu')
+      await tap('create', 'quick')
+      await upload('300')
+      const draft = async () =>
+        (await owner.query('select id,mode,step,selection,status from gateway.catalogue_drafts')).rows
+      const before = await draft()
+      await say('menu')
+      await tap('showDemo', 'resume')
+      expect(await draft()).toEqual(before)
+      expect((await latest()).body).toContain('1 photo received')
+      expect((await owner.query('select * from gateway.catalogue_events')).rowCount).toBe(0)
+      await say('menu')
+      const old = await reply('showDemo')
+      await owner.query(
+        "UPDATE gateway.visual_assets SET approved_at=NULL,approved_object_key=NULL WHERE option_id='pair'",
+      )
+      await inbound(old)
+      expect((await latest()).rich.image).toBeUndefined()
+      await say('menu')
+      expect((await latest()).rich.choices.map((c) => c.title)).toEqual([
+        'Create Catalogue',
+        'My Catalogues',
+        'More Options',
+      ])
+    } finally {
+      await cluster.close()
+    }
+  },
+  30000,
+)
+
 local(
   'incomplete registration, missing assets, gallery, demo isolation, custom and preset selections',
   async () => {
@@ -228,8 +325,9 @@ local(
       ])
       await say('Hi')
       await say('Company')
+      expect((await latest()).rich.choices.some((c) => c.title === 'Show Demo')).toBe(false)
       await upload('9')
-      await tap('resume', 'quick', 'manage', 'details')
+      await tap('quick', 'manage', 'details')
       const flow = (await latest()).rich.flow!
       await inbound({
         type: 'interactive',

@@ -86,7 +86,7 @@ export async function start(config: HttpConfig | WorkerConfig) {
             'media',
           ),
         )
-      const sender = metaSender(version, token, fetch, store?.sign)
+      const sender = metaSender(version, token, fetch, store?.sign, logger)
       loops.push(
         poll(
           () => sendOne(pool, config.OUTBOUND_MAX_ATTEMPTS, sender, logger),

@@ -25,3 +25,19 @@ Demo limitations include Vivek's head-only front and profile references, small b
 ## Carousel trial
 
 Supabase readback confirmed catalogue and carousel enabled, with Quick, Preset, Custom, history and Hindi defaults. Demo, gallery, generation and payments remain off. Local rendering matched six style and four character cards to signed R2 previews and reply IDs. Local outbound sending is off. Verify Render worker revision and configuration, then test customer-initiated conversations on Android and iPhone. No Meta delivery or handset acceptance was tested.
+
+## Quick Catalogue upload recovery
+
+Active uploads keep their buttons across photo acknowledgments for the same draft and library. Customers can type Done, check saving progress or choose a package directly. An expired tap refreshes the upload controls without executing the old choice. A first photo outside a draft offers shoot modes. Registration and final confirmation remain separate.
+
+Node 26 checks passed lint, type checking, all 48 tests on disposable PostgreSQL and the build. No deployment or live messaging. Next, verify single photos, albums, rapid taps and delayed storage on a test phone after an authorized rollout.
+
+## Single-image fallback investigation
+
+The active tenant has carousel enabled and all 42 options eligible. A fallback-only Next reply was recorded against the six-style menu. The previous sender did not distinguish signing failure from explicit rejection in the successful fallback receipt. The local sender now separates those logs, changes the experimental card type and avoids repeating fallback after an image-signing failure. See the [device checklist](whatsapp-carousel-testing.md). No deployment or live test send occurred.
+
+All 49 tests passed serially after two parallel database timeouts. Lint and type checking passed. A simulated POST with six private signed style previews verified card order, IDs and links. Native acceptance is still unverified.
+
+## Show Demo
+
+With demo enabled and the approved pair available, the English and Hindi main menus show a direct before-and-after demo beside Create Catalogue. History remains accessible under More Options. Viewing the signed image starts no requests or generation. The approved R2 JPEG passed a signed retrieval and digest check. All 50 tests, lint, type checking and build passed locally. Live demo was off at verification. Deployment and device testing remain pending.

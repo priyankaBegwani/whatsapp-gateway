@@ -13,8 +13,8 @@ WHERE id=$1;
 
 Use a parameterized owner operation. Keep demo and gallery off until approval. Native carousel, demo, gallery and the catalogue module default off. Omit flowId, support and pricing to hide them. Use a published static Flow numeric ID string, an approved international phone number and approved pricing text respectively. The optional labels map accepts pairs such as `{"create":["Create Catalogue","कैटलॉग बनाएं"]}`. Use unique concise titles up to 20 characters. Increment version on menu changes. Generation and payments reject true. Change library title, description, position, active, config and version through reviewed SQL. Shared definitions have a null tenant ID. Use globally unique IDs for tenant-specific additions. Only approved tenant assets can be rendered.
 
-- First menu offers Create Catalogue, View Samples when available, More Options.
-- Returning menu offers Create Catalogue, My Catalogues, More Options. A greeting with a draft offers Resume Request, Start New and Main Menu.
+- With demo enabled and an approved pair preview, both first and returning menus offer Create Catalogue, Show Demo and More Options. My Catalogues moves to More Options when history is enabled. Show Demo uses the gallery pair asset even when the general gallery is off.
+- Without the demo pair, the first menu offers Create Catalogue, available samples and More Options. Returning customers see My Catalogues when history is enabled. A greeting during upload refreshes the photo prompt. A greeting with a draft outside upload offers Resume Request, Start New and Main Menu.
 - Creation offers Use Last Style or Choose New Style when configured, then Quick Catalogue, Preset Photoshoot or Custom Photoshoot. Custom requires a complete character.
 - More Options contains available samples, My Profile, My Saved Style, approved Pricing Information, Help and Support, Main Menu.
 - My Profile edits name, company and language. Change saved preferences by editing a request before confirmation and choosing Save style. Clear style removes the explicit default. Last confirmed settings remain available from history.

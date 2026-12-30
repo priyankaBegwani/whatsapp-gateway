@@ -11,6 +11,7 @@ export type Rich = {
   carousel?: boolean | undefined
   flow?: { id: string; token: string } | undefined
   download?: boolean | undefined
+  imageFallback?: string
   hi?: boolean | undefined
 }
 const header = (link: string) => ({ type: 'image', image: { link } })
@@ -26,7 +27,8 @@ export function sendInteractiveCarousel(text: string, cards: Choice[], hi = fals
       action: {
         cards: cards.map((c, card_index) => ({
           card_index,
-          type: 'quick_reply',
+          // The card and the nested quick reply use different types.
+          type: 'cta_url',
           header: header(c.image!),
           body: { text: [c.title, c.description].filter(Boolean).join(' · ').slice(0, 150) },
           action: {
@@ -79,6 +81,7 @@ export async function render(
       type: 'text',
       text: { body: hi ? 'नमूना उपलब्ध नहीं है। Menu लिखें।' : 'Sample unavailable. Type Menu.' },
     }
+  if (r.image && !link && r.imageFallback) text = r.imageFallback
   if (link && r.download) text += '\n' + link
   if (!choices.length)
     return link

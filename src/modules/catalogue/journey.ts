@@ -52,6 +52,7 @@ export async function journey(
   const preferred = saved && validSelection(saved, library) ? saved : undefined
   const by = (kind: string) => library.filter((o) => o.kind === kind)
   const find = (id?: string) => library.find((o) => o.id === id)
+  const demoImage = f.demo ? by('gallery').find((o) => o.id === 'pair')?.assets.preview : undefined
   const samples = f.demo ? by('sample') : []
   const gallery = f.gallery
     ? library.filter((o) => ['style', 'gallery', 'character'].includes(o.kind) && o.assets.preview)
@@ -83,6 +84,7 @@ export async function journey(
     cancel = b('cancel', 'Cancel', 'रद्द करें'),
     back = b('back', 'Back', 'वापस'),
     create = b('create', 'Create Catalogue', 'कैटलॉग बनाएं'),
+    historyButton = b('history', 'My Catalogues', 'मेरे कैटलॉग'),
     sample = b('gallery', 'View Samples', 'नमूने देखें'),
     edit = b('edit', 'Edit', 'बदलें')
   const modes = () => [
@@ -92,12 +94,17 @@ export async function journey(
   ]
   let prefix = ''
   async function say(next: string, body: string, choices: Choice[] = [], extra: Partial<Rich> = {}) {
-    const token = randomUUID()
+    // Receiving another photo must not invalidate the current upload buttons.
+    const currentStamp = stamp()
+    const token =
+      next === 'upload' && screen === next && state.stamp === currentStamp && state.token
+        ? state.token
+        : randomUUID()
     choices = choices.filter(
       (x) => (canCreate || x.id !== 'create') && (showSamples || x.id !== 'gallery'),
     )
     if (!choices.length && !extra.flow) choices = [menu]
-    Object.assign(state, { screen: next, token, choices, stamp: stamp() })
+    Object.assign(state, { screen: next, token, choices, stamp: currentStamp })
     await repo.save(p, d)
     const rich: Rich = {
       ...extra,
@@ -154,11 +161,13 @@ export async function journey(
   const home = () =>
     say('menu', greeting + '\n' + t('What would you like to do?', 'आप क्या करना चाहेंगे?'), [
       ...(canCreate ? [create] : []),
-      ...(!fresh && f.history
-        ? [b('history', 'My Catalogues', 'मेरे कैटलॉग')]
-        : showSamples
-          ? [sample]
-          : []),
+      ...(demoImage
+        ? [b('showDemo', 'Show Demo', 'डेमो देखें')]
+        : !fresh && f.history
+          ? [historyButton]
+          : showSamples
+            ? [sample]
+            : []),
       b('more', 'More Options', 'अन्य विकल्प'),
     ])
   const stale = () =>
@@ -167,11 +176,20 @@ export async function journey(
       t('That choice has expired. Please continue here.', 'पुराना विकल्प समाप्त हुआ। यहाँ से जारी रखें।'),
       d ? [resume, menu] : [menu],
     )
+  const uploading = screen === 'upload' && d && !d.demo && d.step === 'upload'
   let action = ''
   if (m.reply) {
     const selected = state.choices?.find((x) => state.token + ':' + x.id === m.reply?.id)
-    if (!selected || state.stamp !== stamp()) return stale()
-    action = selected.id
+    if (!selected || state.stamp !== stamp()) {
+      if (!uploading) return stale()
+      // Refresh the current screen without executing a stale action.
+      prefix =
+        t(
+          'That choice has expired. Your photos are unchanged.',
+          'पुराना विकल्प समाप्त हुआ। आपकी फोटो नहीं बदली हैं।',
+        ) + '\n\n'
+      action = 'upload'
+    } else action = selected.id
   }
   if (m.flow) {
     let data
@@ -203,7 +221,6 @@ export async function journey(
         t('Please open a garment request and send a JPG or PNG.', 'अनुरोध खोलकर JPG या PNG भेजें।'),
         [menu],
       )
-    const unsolicited = !d
     if (!d) d = await repo.create('pending', {})
     const logo = screen === 'logo'
     const currentGroup = d.selection.group ?? 1
@@ -214,15 +231,25 @@ export async function journey(
     if (logo && added) d.selection.logo = photos.findLast((x) => x.group_no === 0)?.id ?? ''
     if (!added) prefix = t('Already received. ', 'पहले मिल चुका है। ')
     if (
-      !unsolicited &&
+      d.mode !== 'pending' &&
       !logo &&
       screen === 'upload' &&
+      photos.filter((x) => x.group_no === currentGroup).length > 1 &&
       added &&
       Date.now() - (state.lastAck ?? 0) < 5000
     )
       return repo.save(p, d)
     state.lastAck = Date.now()
-    action = unsolicited ? 'offer' : logo ? 'branding' : 'upload'
+    action = logo ? 'branding' : d.mode === 'pending' ? 'mode' : 'upload'
+  }
+  if (!action && uploading) {
+    const doneLabel = state.choices?.find((x) => x.id === 'done')?.title.toLowerCase()
+    action =
+      command &&
+      (command === doneLabel ||
+        ['done', 'done uploading', 'next', 'continue', 'हो गया', 'फोटो पूरी', 'आगे'].includes(command))
+        ? 'done'
+        : 'upload'
   }
   if (!action && ['hi', 'hello', 'hey', 'start', 'नमस्ते'].includes(command)) action = d ? 'offer' : 'menu'
   if (screen === 'form' && input && !action && input.length <= 240) {
@@ -266,6 +293,7 @@ export async function journey(
   if (action === 'back') {
     const prior: Record<string, string> = {
       more: 'menu',
+      showDemo: 'menu',
       profile: 'more',
       language: 'profile',
       name: 'profile',
@@ -297,8 +325,27 @@ export async function journey(
     if (!d && ['style', 'upload', 'edit'].includes(action)) action = 'menu'
   }
   if (action === 'menu') return home()
+  if (action === 'showDemo') {
+    if (!demoImage) return stale()
+    return say(
+      'showDemo',
+      t(
+        '*Before & After*\n\nOn the left, a kurta on a hanger. On the right, the same style on a model.\n\nThis is a prerecorded AI example. No upload or payment needed.',
+        '*पहले और बाद में*\n\nबाईं ओर हैंगर पर कुर्ता है। दाईं ओर उसी स्टाइल का कुर्ता मॉडल पर है।\n\nयह AI से बनाया गया डेमो है। फोटो भेजने या भुगतान करने की ज़रूरत नहीं है।',
+      ),
+      [d ? resume : create, ...(showSamples ? [sample] : []), menu],
+      {
+        image: demoImage,
+        imageFallback: t(
+          'The demo image is unavailable right now. Please try again shortly.',
+          'डेमो की तस्वीर अभी उपलब्ध नहीं है। कृपया थोड़ी देर बाद फिर कोशिश करें।',
+        ),
+      },
+    )
+  }
   if (action === 'more')
     return say('more', t('Explore', 'अन्य विकल्प'), [
+      ...(demoImage && f.history ? [historyButton] : []),
       ...(showSamples ? [sample] : []),
       b('profile', 'My Profile', 'मेरी प्रोफ़ाइल'),
       b('saved', 'My Saved Style', 'मेरी पसंद'),
@@ -464,13 +511,11 @@ export async function journey(
       [create, ...(p.preferences.style ? [b('clear', 'Clear style', 'पसंद हटाएं')] : []), menu],
     )
   if (action === 'offer' || (action === 'create' && d))
-    return say(
-      'offer',
-      media
-        ? t('Photo received. Start a catalogue?', 'फोटो मिली। कैटलॉग बनाएं?')
-        : greeting + ' ' + t('Continue your draft?', 'अधूरा अनुरोध जारी रखें?'),
-      [resume, b('new', 'Start New', 'नया अनुरोध'), menu],
-    )
+    return say('offer', greeting + ' ' + t('Continue your draft?', 'अधूरा अनुरोध जारी रखें?'), [
+      resume,
+      b('new', 'Start New', 'नया अनुरोध'),
+      menu,
+    ])
   if ((action === 'cancel' || action === 'new') && d)
     return say('cancel', t('Cancel this draft?', 'अनुरोध रद्द करें?'), [
       b(action === 'new' ? 'replace' : 'discard', 'Yes, cancel', 'हाँ, रद्द करें'),
@@ -512,7 +557,16 @@ export async function journey(
   )
     action = 'summary'
   if (action === 'mode' || action === 'create')
-    return say('mode', t('How would you like to plan your shoot?', 'फोटोशूट कैसे चुनेंगे?'), modes())
+    return say(
+      'mode',
+      media
+        ? t(
+            '📷 Photo received! Choose a shoot for this design.',
+            '📷 फोटो मिल गई! इस डिज़ाइन के लिए शूट चुनें।',
+          )
+        : t('How would you like to plan your shoot?', 'फोटोशूट कैसे चुनेंगे?'),
+      modes(),
+    )
   function defaults(id: string): Selection {
     const style = find(id)
     return {
@@ -547,8 +601,7 @@ export async function journey(
   const garments = photos.filter((x) => x.group_no > 0)
   const groups = new Set(garments.map((x) => x.group_no))
   const ready = garments.length > 0 && photos.every((x) => x.state === 'stored')
-  const done = b('done', 'Done uploading', 'फोटो पूरी'),
-    manage = b('manage', 'Manage photos', 'फोटो बदलें')
+  const manage = b('manage', 'Manage photos', 'फोटो बदलें')
   if (action === 'group') {
     s.group = Math.max(...groups, 0) + 1
     action = 'upload'
@@ -596,37 +649,49 @@ export async function journey(
       )
     return say('details', message, [back])
   }
-  if (action === 'done' && !ready) action = 'upload'
-  if (action === 'upload') {
+  if (action === 'upload' || (action === 'done' && !ready)) {
     d.step = 'upload'
     const failed = photos.some((x) => ['failed', 'duplicate'].includes(x.state))
-    return say(
-      'upload',
-      [
-        t('Design ', 'डिज़ाइन ') + (s.group ?? 1),
-        photos.length
-          ? t(
-              'Received ' +
-                photos.length +
-                ' · Stored ' +
-                photos.filter((x) => x.state === 'stored').length,
-              'मिली ' + photos.length + ' · सहेजी ' + photos.filter((x) => x.state === 'stored').length,
-            )
-          : '',
-        failed
-          ? t(
-              'Remove duplicates or failed files. Send a clear full JPG or PNG, 600 px minimum per side, up to 16 MB.',
-              'डुप्लिकेट या विफल फोटो हटाएं। साफ JPG या PNG भेजें, दोनों ओर कम से कम 600 पिक्सेल, अधिकतम 16 MB।',
-            )
-          : t(
-              'Send photos or original files. Use Manage photos for another design. Tap Done to check storage.',
-              'फोटो या मूल फाइल भेजें। नए डिज़ाइन के लिए फोटो बदलें चुनें। जाँचने के लिए फोटो पूरी दबाएं।',
-            ),
-      ]
-        .filter(Boolean)
-        .join('\n'),
-      [done, manage, cancel],
-    )
+    const waiting = action === 'done' && !failed && garments.length > 0
+    const done = waiting
+      ? b('done', 'Check again', 'फिर जाँचें')
+      : d.mode === 'quick' && garments.length && !failed
+        ? b('done', 'Choose package', 'पैकेज चुनें')
+        : b('done', 'Done uploading', 'फोटो पूरी')
+    const group = s.group ?? 1
+    const count = garments.filter((x) => x.group_no === group).length
+    const heading =
+      (d.mode === 'quick' ? t('⚡ *Quick Catalogue*', '⚡ *झटपट कैटलॉग*') + ' · ' : '📷 ') +
+      t('Design ', 'डिज़ाइन ') +
+      group
+    const status = count
+      ? t(
+          `✓ ${count} photo${count === 1 ? '' : 's'} received for this design.`,
+          `✓ इस डिज़ाइन की ${count} फोटो मिलीं।`,
+        )
+      : ''
+    let hint: string
+    if (failed)
+      hint = t(
+        'Remove duplicates or failed files under Manage photos. Send a JPG or PNG up to 16 MB, at least 600 px per side.',
+        'फोटो बदलें में जाकर डुप्लिकेट या विफल फोटो हटाएं। JPG या PNG भेजें, कम से कम 600 पिक्सेल और अधिकतम 16 MB।',
+      )
+    else if (waiting)
+      hint = t(
+        'Still saving your photos. No need to resend. Tap Check again in a moment.',
+        'फोटो सहेजी जा रही हैं। दोबारा न भेजें। थोड़ी देर में फिर जाँचें।',
+      )
+    else if (!count)
+      hint = t(
+        'Send a clear front photo of the garment. You can add more angles here.',
+        'कपड़े की सामने से एक साफ फोटो भेजें। दूसरे एंगल की फोटो भी यहीं भेज सकते हैं।',
+      )
+    else
+      hint = t(
+        `Send another angle or tap *${done.title}*. For a different design, tap Manage photos.`,
+        `और फोटो भेजें या *${done.title}* दबाएं। दूसरे डिज़ाइन के लिए फोटो बदलें चुनें।`,
+      )
+    return say('upload', [heading, status, hint].filter(Boolean).join('\n\n'), [done, manage, cancel])
   }
   if (action === 'done')
     action =
